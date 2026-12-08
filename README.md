@@ -1,4 +1,4 @@
-# The Routed Harness
+﻿# The Routed Harness
 
 A model-routing system for the Pi coding agent. The router chooses which model and reasoning effort handle the next piece of work, prices switches with prompt-cache effects in mind, and leaves a record an engineer can read, audit, and turn off.
 
@@ -46,3 +46,4 @@ Foundation only. The interim world, plugin, providers, container image, and Harb
 ## Safety note
 
 Pi plugins run with full machine access and do not use interactive permission prompts. Run Pi and Harbor only inside isolated containers, never on a host that holds personal credentials or production keys.
+
