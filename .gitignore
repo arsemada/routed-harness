@@ -1,0 +1,55 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets/
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+.npm/
+.pnpm-store/
+
+# Test and coverage
+coverage/
+.nyc_output/
+.pytest_cache/
+.tox/
+htmlcov/
+
+# Build and tooling caches
+*.tsbuildinfo
+.cache/
+.turbo/
+.parcel-cache/
+
+# Runtime and evaluation artifacts (keep directory structure; ignore bulky outputs)
+*.log
+tmp/
+temp/
+.harbor/
+docker-data/
+
+# OS and editor noise (do not commit tool-specific project config)
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*~
+.idea/
+.vscode/
+*.code-workspace
+
+# Jupyter
+.ipynb_checkpoints/
