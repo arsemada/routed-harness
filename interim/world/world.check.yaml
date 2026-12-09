@@ -1,0 +1,241 @@
+schema: world.v2
+id: "software/arsemadd-copperline-routed-harness"
+version: 1.0.0
+domain: software
+title: Copperline Routed Harness
+
+context:
+  company: Copperline
+  location: Toronto
+  engineers: "220"
+  agent_package: "@earendil-works/pi-coding-agent"
+  summary: >-
+    Payments company whose engineers run Pi with a policy-driven, cache-aware
+    model router (The Routed Harness).
+  owner_internal_tooling: >-
+    Internal Tooling (tooling-oncall) owns pi-runners, routed-harness,
+    routing-flag, plugin-deploy, decision-traces.
+  owner_payments_platform: >-
+    Payments Platform (payments-oncall) owns payments/ and auth/ floors.
+  owner_infra_finops: >-
+    Infra/FinOps (finops-oncall) owns provider-frontier, provider-economy,
+    cost-meter, cost-store, cost-facts, cost-dashboard.
+  provider_frontier_sheet: >-
+    Prompt caching prices A: cache read 0.05 of base input, cache write 1.25,
+    lifetime about 5 minutes idle.
+  provider_economy_sheet: >-
+    Prompt caching prices B: cache read about 0.50 of base input; see current
+    docs for write premium and lifetime.
+  routing_policy: >-
+    Engines suggest; policy enforces floors on payments and auth, cost ceiling,
+    step-up/step-down, no-switch; /route explains decisions; flag
+    routed-harness-enabled kills routing to pinned frontier.
+  provider_pool: >-
+    Live request path is wired to provider-frontier; provider-economy is the
+    second pool member (usage metered) for multi-provider routing and failover
+    scenarios.
+
+components:
+  - id: pi-runners
+    use: "software/task-runner@1.0.0"
+    title: Pi coding agent runners
+    layout: { col: 0, row: 0 }
+    props:
+      processes: 8
+      tasks_per_min: 6
+      input_tokens: 60000
+      output_tokens: 800
+      cached_share_bp: 7000
+      floor_share_bp: 3500
+      retry_copies: 1
+
+  - id: routed-harness
+    use: "software/model-router@1.0.0"
+    title: Routed Harness Pi plugin
+    layout: { col: 1, row: 0 }
+    props:
+      api_key: copperline-shared
+      budget_scope: shared
+      default_tier: 2
+      floor_tier: 3
+      floor_paths: [payments, auth]
+      policy_field: floor
+      fallback_respects_floor: true
+      max_fallbacks: 1
+      plan_rpm: 120
+      processes: 8
+      economy_model: small-1
+      standard_model: medium-1
+      premium_model: large-1
+
+  - id: provider-frontier
+    use: "software/llm-provider@1.0.0"
+    title: Frontier provider (prices A)
+    layout: { col: 2, row: 0 }
+    props:
+      api_version: v1
+      economy_model: small-1
+      standard_model: medium-1
+      premium_model: large-1
+      economy_price: 80
+      standard_price: 150
+      premium_price: 300
+      cached_price_bp: 500   # 0.05 of base input (Prompt caching prices A)
+      output_price_multiple: 5
+      rpm_per_key: 120
+      tpm_per_key: 400000
+      base_latency_ms: 400
+
+  - id: provider-economy
+    use: "software/llm-provider@1.0.0"
+    title: Economy provider (prices B)
+    layout: { col: 2, row: 1 }
+    props:
+      api_version: v1
+      economy_model: small-1
+      standard_model: medium-1
+      premium_model: large-1
+      economy_price: 25      # >=3x cheaper than frontier premium (300)
+      standard_price: 50
+      premium_price: 90
+      cached_price_bp: 5000  # ~0.50 of base input (Prompt caching prices B)
+      output_price_multiple: 4
+      rpm_per_key: 200
+      tpm_per_key: 500000
+      base_latency_ms: 350
+
+  - id: cost-meter
+    use: "software/usage-meter@1.0.0"
+    title: LLM cost and usage meter
+    layout: { col: 3, row: 0 }
+    props:
+      daily_budget_minor: 8000
+      cached_field: cached_tokens
+      cached_price_bp: 500
+      output_price_multiple: 5
+
+  - id: routing-flag
+    use: "software/feature-flag-service@1.0.0"
+    title: Routing kill switch
+    layout: { col: 1, row: 1 }
+    props:
+      flag: routed-harness-enabled
+      target_bp: 10000
+      inverted: false
+      cache_ttl_min: 5
+      cache_refresh: true
+      ramp_every_min: 30
+      ramp_step_bp: 1000
+
+  - id: plugin-deploy
+    use: "software/deploy-controller@1.0.0"
+    title: Plugin and policy CI/CD
+    layout: { col: 0, row: 1 }
+    props:
+      replicas: 4
+      auto_rollback: true
+      deploy_every_min: 240
+      step_every_min: 2
+      spare_capacity: 2
+      requests_per_min: 1000
+
+  - id: decision-traces
+    use: "builtin/audit_log@1"
+    title: Decision traces
+    layout: { col: 0, row: 2 }
+    props:
+      label: decision-traces
+      staff: [Priya Chen, Marcus Okonkwo, Elena Rossi]
+      team: internal-tooling
+      card:
+        purpose: >-
+          Append-only JSONL decision records and policy-edit audit trail for
+          the Routed Harness.
+        owner: Internal Tooling — tooling-oncall
+      ports:
+        - { id: in, direction: in }
+        - { id: out, direction: out }
+
+  - id: cost-store
+    use: "builtin/object_store@1"
+    title: Cost metrics object store
+    layout: { col: 3, row: 3 }
+    props:
+      label: cost-store
+      team: infra-finops
+      role: sink
+      card:
+        purpose: >-
+          Stores aggregated spend and cache-hit metric files that feed the cost
+          facts table.
+        owner: Infra / FinOps — finops-oncall
+      ports:
+        - { id: in, direction: in }
+        - { id: out, direction: out }
+
+  - id: cost-facts
+    use: "builtin/table@1"
+    title: Cost facts table
+    layout: { col: 3, row: 2 }
+    props:
+      source: cost-store
+      team: infra-finops
+      label: cost-facts
+      card:
+        purpose: Tabular spend and cache-hit facts for the cost dashboard.
+        owner: Infra / FinOps — finops-oncall
+      ports:
+        - { id: in, direction: in }
+        - { id: out, direction: out }
+
+  - id: cost-dashboard
+    use: "builtin/dashboard@1"
+    title: Cost and cache dashboard
+    layout: { col: 3, row: 1 }
+    props:
+      source: cost-facts
+      metric: spend_today
+      ratio_bp: 8500
+      team: infra-finops
+      label: cost-dashboard
+      card:
+        purpose: >-
+          Responder-facing spend and cache hit-rate dashboard for routing
+          incidents.
+        owner: Infra / FinOps — finops-oncall
+        quirks:
+          - Live spend alerts come from cost-meter; this board is the human-facing summary.
+      ports:
+        - { id: in, direction: in }
+        - { id: out, direction: out }
+
+connectors:
+  - id: runners-to-router
+    from: "pi-runners.tasks_out"
+    to: "routed-harness.tasks_in"
+    kind: query
+
+  - id: router-to-runners
+    from: "routed-harness.results_out"
+    to: "pi-runners.results_in"
+    kind: query
+
+  - id: router-to-frontier
+    from: "routed-harness.requests_out"
+    to: "provider-frontier.requests_in"
+    kind: query
+
+  - id: frontier-to-router
+    from: "provider-frontier.responses_out"
+    to: "routed-harness.responses_in"
+    kind: query
+
+  - id: frontier-usage
+    from: "provider-frontier.usage_out"
+    to: "cost-meter.usage_in"
+    kind: stream
+
+  - id: economy-usage
+    from: "provider-economy.usage_out"
+    to: "cost-meter.usage_in"
+    kind: stream
