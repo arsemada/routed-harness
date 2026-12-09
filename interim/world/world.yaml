@@ -3,7 +3,8 @@
 # Saved draft: software/arsemadd-copperline-routed-harness @ 1.0.0 (state: draft)
 # Requested id software/copperline-routed-harness; Swan prefixed the author handle to avoid collisions.
 # world_hash: sha256:22a8c1a0da90af15936e3085d6c3d1ccf73994203cb357b316c8d4a912ee519b
-id: software/arsemadd-copperline-routed-harness
+schema: world.v2
+id: "software/arsemadd-copperline-routed-harness"
 version: 1.0.0
 domain: software
 title: Copperline Routed Harness
@@ -41,7 +42,7 @@ context:
 
 components:
   - id: pi-runners
-    use: software/task-runner@1.0.0
+    use: "software/task-runner@1.0.0"
     title: Pi coding agent runners
     layout: { col: 0, row: 0 }
     props:
@@ -54,7 +55,7 @@ components:
       retry_copies: 1
 
   - id: routed-harness
-    use: software/model-router@1.0.0
+    use: "software/model-router@1.0.0"
     title: Routed Harness Pi plugin
     layout: { col: 1, row: 0 }
     props:
@@ -73,7 +74,7 @@ components:
       premium_model: large-1
 
   - id: provider-frontier
-    use: software/llm-provider@1.0.0
+    use: "software/llm-provider@1.0.0"
     title: Frontier provider (prices A)
     layout: { col: 2, row: 0 }
     props:
@@ -91,7 +92,7 @@ components:
       base_latency_ms: 400
 
   - id: provider-economy
-    use: software/llm-provider@1.0.0
+    use: "software/llm-provider@1.0.0"
     title: Economy provider (prices B)
     layout: { col: 2, row: 1 }
     props:
@@ -109,7 +110,7 @@ components:
       base_latency_ms: 350
 
   - id: cost-meter
-    use: software/usage-meter@1.0.0
+    use: "software/usage-meter@1.0.0"
     title: LLM cost and usage meter
     layout: { col: 3, row: 0 }
     props:
@@ -119,7 +120,7 @@ components:
       output_price_multiple: 5
 
   - id: routing-flag
-    use: software/feature-flag-service@1.0.0
+    use: "software/feature-flag-service@1.0.0"
     title: Routing kill switch
     layout: { col: 1, row: 1 }
     props:
@@ -132,7 +133,7 @@ components:
       ramp_step_bp: 1000
 
   - id: plugin-deploy
-    use: software/deploy-controller@1.0.0
+    use: "software/deploy-controller@1.0.0"
     title: Plugin and policy CI/CD
     layout: { col: 0, row: 1 }
     props:
@@ -144,7 +145,7 @@ components:
       requests_per_min: 1000
 
   - id: decision-traces
-    use: builtin/audit_log@1
+    use: "builtin/audit_log@1"
     title: Decision traces
     layout: { col: 0, row: 2 }
     props:
@@ -162,7 +163,7 @@ components:
 
   # Swan dashboard units require a table←object_store chain (not composed meters).
   - id: cost-store
-    use: builtin/object_store@1
+    use: "builtin/object_store@1"
     title: Cost metrics object store
     layout: { col: 3, row: 3 }
     props:
@@ -179,7 +180,7 @@ components:
         - { id: out, direction: out }
 
   - id: cost-facts
-    use: builtin/table@1
+    use: "builtin/table@1"
     title: Cost facts table
     layout: { col: 3, row: 2 }
     props:
@@ -194,7 +195,7 @@ components:
         - { id: out, direction: out }
 
   - id: cost-dashboard
-    use: builtin/dashboard@1
+    use: "builtin/dashboard@1"
     title: Cost and cache dashboard
     layout: { col: 3, row: 1 }
     props:
@@ -216,31 +217,31 @@ components:
 
 connectors:
   - id: runners-to-router
-    from: pi-runners.tasks_out
-    to: routed-harness.tasks_in
+    from: "pi-runners.tasks_out"
+    to: "routed-harness.tasks_in"
     kind: query
 
   - id: router-to-runners
-    from: routed-harness.results_out
-    to: pi-runners.results_in
+    from: "routed-harness.results_out"
+    to: "pi-runners.results_in"
     kind: query
 
   - id: router-to-frontier
-    from: routed-harness.requests_out
-    to: provider-frontier.requests_in
+    from: "routed-harness.requests_out"
+    to: "provider-frontier.requests_in"
     kind: query
 
   - id: frontier-to-router
-    from: provider-frontier.responses_out
-    to: routed-harness.responses_in
+    from: "provider-frontier.responses_out"
+    to: "routed-harness.responses_in"
     kind: query
 
   - id: frontier-usage
-    from: provider-frontier.usage_out
-    to: cost-meter.usage_in
+    from: "provider-frontier.usage_out"
+    to: "cost-meter.usage_in"
     kind: stream
 
   - id: economy-usage
-    from: provider-economy.usage_out
-    to: cost-meter.usage_in
+    from: "provider-economy.usage_out"
+    to: "cost-meter.usage_in"
     kind: stream
