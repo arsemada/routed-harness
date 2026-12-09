@@ -1,0 +1,111 @@
+id: warm-prefix-broken
+title: Warm prefix broken after Pi session change
+version: 1.0.0
+world:
+  id: "software/arsemadd-copperline-routed-harness"
+  version: "1.0.0"
+duration_virtual_ms: 7200000
+seed_policy:
+  fixed: 42
+split: train
+licence: internal
+ai_modes:
+  - tutor
+actions: []
+brief:
+  template: alert-page
+  template_version: "1.0.0"
+  fields:
+    when: "15:30"
+    now: "15:40"
+    alert: "uncached LLM spend spike on long warm Pi sessions"
+    channel: finops-oncall
+    threshold: "cached_share_bp collapse with spend_today rising"
+    impact: "frontier invoice climbing while model mix looks unchanged"
+    on_call_for: "Infra FinOps owns cost-meter and provider spend"
+    ask: "find why uncached input surged and stop the bleed without killing routing"
+personas:
+  - id: marcus
+    display_name: Marcus Okonkwo
+    role: engineer
+    knowledge_scope:
+      - f-017
+      - f-018
+    disclosure:
+      - fact_id: f-017
+        when_asked_about:
+          - spend
+          - cache
+      - fact_id: f-018
+        when_asked_about:
+          - pi
+          - sessions
+    fallback_reply: I only know the meter and what the runners reported.
+    tone: direct
+    facts:
+      - id: f-017
+        text: Spend_today jumped after lunch while the model mix board looked flat.
+      - id: f-018
+        text: Several long-lived Pi sessions compacted around the same window.
+    card:
+      background: Owns provider spend meter and cost dashboard
+      normal:
+        - Watches spend_today and cached_share_bp
+        - Correlates runner logs with FinOps alerts
+      saw:
+        - at: "15:35"
+          what: Uncached input tokens rising on warm sessions
+      knows:
+        - Cache hits depend on a stable prompt prefix
+beats:
+  - id: b-page
+    at:
+      t_virtual_ms: 0
+    effect:
+      type: solver.page
+      params: {}
+  - id: b-warm
+    at:
+      t_virtual_ms: 60000
+    effect:
+      type: noop
+      params: {}
+  - id: b-prefix
+    at:
+      t_virtual_ms: 900000
+    effect:
+      type: noop
+      params: {}
+evidence:
+  - id: ev-runners
+    component_id: pi-runners
+    kind: log
+    title: Pi runner observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: pi-runners
+  - id: ev-meter
+    component_id: cost-meter
+    kind: metric
+    title: Cost meter observations
+    available_from:
+      after_beat: b-prefix
+    generator:
+      name: component.observations
+      params:
+        component_id: cost-meter
+  - id: ev-frontier
+    component_id: provider-frontier
+    kind: metric
+    title: Frontier provider observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: provider-frontier
+grading:
+  mode: auto
