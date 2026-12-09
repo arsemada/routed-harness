@@ -1,0 +1,111 @@
+id: usage-field-drift
+title: Provider usage fields renamed under the meter
+version: 1.0.0
+world:
+  id: "software/arsemadd-copperline-routed-harness"
+  version: "1.0.0"
+duration_virtual_ms: 7200000
+seed_policy:
+  fixed: 42
+split: train
+licence: internal
+ai_modes:
+  - tutor
+actions: []
+brief:
+  template: alert-page
+  template_version: "1.0.0"
+  fields:
+    when: "16:45"
+    now: "16:55"
+    alert: "cost meter under budget while frontier invoice climbed"
+    channel: finops-oncall
+    threshold: "meter vs provider usage mismatch on cache-read tokens"
+    impact: "FinOps cannot trust spend_today against the provider invoice"
+    on_call_for: "Infra FinOps reconciles provider invoices to the usage meter"
+    ask: "find why the meter diverged from the frontier invoice and restore accurate spend without silencing FinOps alerts"
+personas:
+  - id: elena
+    display_name: Elena Rossi
+    role: engineer
+    knowledge_scope:
+      - f-017
+      - f-018
+    disclosure:
+      - fact_id: f-017
+        when_asked_about:
+          - invoice
+          - meter
+      - fact_id: f-018
+        when_asked_about:
+          - cache
+          - fields
+    fallback_reply: I only know the invoice delta and what the meter UI shows.
+    tone: direct
+    facts:
+      - id: f-017
+        text: The frontier invoice rose while spend_today still looked healthy.
+      - id: f-018
+        text: Economy provider requests still look normal on the shared board.
+    card:
+      background: Reconciles provider invoices against the internal usage meter
+      normal:
+        - Compares provider usage exports to spend_today
+        - Checks cached token field names after provider API changes
+      saw:
+        - at: "16:50"
+          what: Meter and invoice diverged this afternoon
+      knows:
+        - The meter reads cached input from a named usage field
+beats:
+  - id: b-page
+    at:
+      t_virtual_ms: 0
+    effect:
+      type: solver.page
+      params: {}
+  - id: b-stable
+    at:
+      t_virtual_ms: 60000
+    effect:
+      type: noop
+      params: {}
+  - id: b-rename
+    at:
+      t_virtual_ms: 1200000
+    effect:
+      type: noop
+      params: {}
+evidence:
+  - id: ev-frontier
+    component_id: provider-frontier
+    kind: log
+    title: Frontier provider observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: provider-frontier
+  - id: ev-meter
+    component_id: cost-meter
+    kind: metric
+    title: Cost meter observations
+    available_from:
+      after_beat: b-rename
+    generator:
+      name: component.observations
+      params:
+        component_id: cost-meter
+  - id: ev-economy
+    component_id: provider-economy
+    kind: metric
+    title: Economy provider observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: provider-economy
+grading:
+  mode: auto
