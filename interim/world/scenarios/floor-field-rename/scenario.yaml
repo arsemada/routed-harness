@@ -1,0 +1,102 @@
+id: floor-field-rename
+title: Floor field rename on payments paths
+version: 1.0.0
+world:
+  id: "software/arsemadd-copperline-routed-harness"
+  version: "1.0.0"
+duration_virtual_ms: 7200000
+seed_policy:
+  fixed: 42
+split: train
+licence: internal
+ai_modes:
+  - tutor
+actions: []
+brief:
+  template: alert-page
+  template_version: "1.0.0"
+  fields:
+    when: "14:00"
+    now: "14:10"
+    alert: "below_floor rising on payments and auth paths"
+    channel: tooling-oncall
+    threshold: "any below_floor on payments or auth"
+    impact: "payments and auth work may run under the required model tier"
+    on_call_for: "Internal Tooling owns routed-harness policy and plugin-deploy"
+    ask: "find why floors failed and restore them without disabling routing"
+personas:
+  - id: priya
+    display_name: Priya Chen
+    role: engineer
+    knowledge_scope:
+      - f-017
+      - f-018
+    disclosure:
+      - fact_id: f-017
+        when_asked_about:
+          - deploy
+          - policy
+      - fact_id: f-018
+        when_asked_about:
+          - floors
+          - payments
+    fallback_reply: I only know what I wrote in my notes about the deploy.
+    tone: direct
+    facts:
+      - id: f-017
+        text: The last plugin-deploy shipped a policy file change this morning.
+      - id: f-018
+        text: Payments and auth paths should stay on the floor tier after that deploy.
+    card:
+      background: Owns the Routed Harness plugin and policy file
+      normal:
+        - Reviews routing policy diffs
+        - Watches below_floor after deploys
+      saw:
+        - at: "14:05"
+          what: below_floor rising on payments and auth after the deploy
+      knows:
+        - The plugin reads the floor from a named policy field
+
+beats:
+  - id: b-page
+    at:
+      t_virtual_ms: 0
+    effect:
+      type: solver.page
+      params: {}
+  - id: b-deploy
+    at:
+      t_virtual_ms: 60000
+    effect:
+      type: noop
+      params: {}
+  - id: b-symptom
+    at:
+      t_virtual_ms: 600000
+    effect:
+      type: noop
+      params: {}
+evidence:
+  - id: ev-router
+    component_id: routed-harness
+    kind: log
+    title: Routed harness observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: routed-harness
+  - id: ev-deploy
+    component_id: plugin-deploy
+    kind: log
+    title: Plugin deploy observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: plugin-deploy
+grading:
+  mode: auto
