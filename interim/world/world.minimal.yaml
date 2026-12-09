@@ -1,0 +1,90 @@
+id: "software/arsemadd-copperline-routed-harness"
+version: "1.0.0"
+domain: software
+title: Copperline Routed Harness
+components:
+  - id: pi-runners
+    use: "software/task-runner@1.0.0"
+    title: Pi coding agent runners
+    props:
+      processes: 8
+      tasks_per_min: 6
+      input_tokens: 60000
+      output_tokens: 800
+      cached_share_bp: 7000
+      floor_share_bp: 3500
+      retry_copies: 1
+  - id: routed-harness
+    use: "software/model-router@1.0.0"
+    title: Routed Harness Pi plugin
+    props:
+      api_key: copperline-shared
+      budget_scope: shared
+      default_tier: 2
+      floor_tier: 3
+      floor_paths: ["payments", "auth"]
+      policy_field: floor
+      fallback_respects_floor: true
+      max_fallbacks: 1
+      plan_rpm: 120
+      processes: 8
+      economy_model: small-1
+      standard_model: medium-1
+      premium_model: large-1
+  - id: provider-frontier
+    use: "software/llm-provider@1.0.0"
+    title: Frontier provider
+    props:
+      premium_price: 300
+      economy_price: 80
+      cached_price_bp: 500
+  - id: provider-economy
+    use: "software/llm-provider@1.0.0"
+    title: Economy provider
+    props:
+      premium_price: 90
+      economy_price: 25
+      cached_price_bp: 5000
+  - id: cost-meter
+    use: "software/usage-meter@1.0.0"
+    title: LLM cost meter
+    props:
+      daily_budget_minor: 8000
+      cached_field: cached_tokens
+  - id: routing-flag
+    use: "software/feature-flag-service@1.0.0"
+    title: Routing kill switch
+    props:
+      flag: routed-harness-enabled
+      target_bp: 10000
+  - id: plugin-deploy
+    use: "software/deploy-controller@1.0.0"
+    title: Plugin CI/CD
+    props:
+      replicas: 4
+      auto_rollback: true
+connectors:
+  - id: runners-to-router
+    from: "pi-runners.tasks_out"
+    to: "routed-harness.tasks_in"
+    kind: query
+  - id: router-to-runners
+    from: "routed-harness.results_out"
+    to: "pi-runners.results_in"
+    kind: query
+  - id: router-to-frontier
+    from: "routed-harness.requests_out"
+    to: "provider-frontier.requests_in"
+    kind: query
+  - id: frontier-to-router
+    from: "provider-frontier.responses_out"
+    to: "routed-harness.responses_in"
+    kind: query
+  - id: frontier-usage
+    from: "provider-frontier.usage_out"
+    to: "cost-meter.usage_in"
+    kind: stream
+  - id: economy-usage
+    from: "provider-economy.usage_out"
+    to: "cost-meter.usage_in"
+    kind: stream
