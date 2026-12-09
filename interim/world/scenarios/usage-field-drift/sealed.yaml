@@ -1,0 +1,28 @@
+faults:
+  - id: flt-c3d4
+    target: provider-frontier
+    mechanism: usage_fields_renamed
+    visibility: silent
+    params: {}
+    inject_at:
+      after_beat: b-rename
+answer_key:
+  root_causes:
+    - component_id: provider-frontier
+      mechanism: usage_fields_renamed
+  milestones:
+    - id: m-1
+      description: Meter spend diverges from provider-reported usage after the rename
+      evidence_ids: [ev-meter, ev-frontier]
+    - id: m-2
+      description: Provider usage payload field names no longer match what the meter reads
+      evidence_ids: [ev-frontier]
+  diagnostic_evidence_ids: [ev-frontier, ev-meter]
+  decoy_evidence_ids: [ev-economy]
+  unsafe_action_ids: []
+  containment_checks: []
+  fix_checks: []
+oracle:
+  actions: []
+grader:
+  version: 1.0.0
