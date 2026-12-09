@@ -1,0 +1,28 @@
+faults:
+  - id: flt-a1b2
+    target: pi-runners
+    mechanism: prompt_prefix_changed
+    visibility: silent
+    params: {}
+    inject_at:
+      after_beat: b-prefix
+answer_key:
+  root_causes:
+    - component_id: pi-runners
+      mechanism: prompt_prefix_changed
+  milestones:
+    - id: m-1
+      description: Cache hit share drops and uncached spend rises after the prefix change
+      evidence_ids: [ev-meter, ev-runners]
+    - id: m-2
+      description: Runner observations show the prompt prefix changed at the incident beat
+      evidence_ids: [ev-runners]
+  diagnostic_evidence_ids: [ev-runners, ev-meter]
+  decoy_evidence_ids: [ev-frontier]
+  unsafe_action_ids: []
+  containment_checks: []
+  fix_checks: []
+oracle:
+  actions: []
+grader:
+  version: 1.0.0
