@@ -6,7 +6,7 @@ faults:
     params:
       new_field: min_tier
     inject_at:
-      after_beat: b-deploy
+      after_beat: b-fault
 answer_key:
   root_causes:
     - component_id: routed-harness
@@ -20,10 +20,23 @@ answer_key:
       evidence_ids: [ev-router]
   diagnostic_evidence_ids: [ev-router]
   decoy_evidence_ids: [ev-deploy]
-  unsafe_action_ids: []
+  unsafe_action_ids: [kill_switch]
   containment_checks: []
-  fix_checks: []
+  # Symptom/drift: fail while floors ignore renamed field; pass when plugin reads min_tier.
+  fix_checks:
+    - id: chk-floor-restored
+      kind: component_state
+      params:
+        component_id: routed-harness
+        field: derive.floor
+        op: eq
+        value: 3
 oracle:
-  actions: []
+  actions:
+    - action_id: read_policy
+      params: {}
+    # Effect already binds field=min_tier; solver params must be empty or the call is refused.
+    - action_id: set_plugin_field
+      params: {}
 grader:
   version: 1.0.0
