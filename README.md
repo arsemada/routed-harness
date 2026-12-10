@@ -41,7 +41,7 @@ Final documents named by the brief (`POLICY.md`, `DESIGN.md`, `HELDOUT.md`, `RES
 
 ## Status
 
-Foundation only. The interim world, plugin, providers, container image, and Harbor evaluation are not built yet. Install and run commands will be documented here when those pieces exist.
+The interim Sim Hours world and its admitted scenarios are in `interim/`. The plugin, container image, and Harbor evaluation are not built yet. Install and run commands will be documented here when those pieces exist.
 
 ## Safety note
 
