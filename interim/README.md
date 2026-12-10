@@ -34,4 +34,4 @@ Author scenarios with the Sim Hours authoring skill; do not invent file formats 
 
 ## Status
 
-Structure only. World files, admission results, and source citations are not filled in yet.
+World 1.0.7, six scenario drafts, admission results, and source citations are in this directory. Five scenarios are admitted. `PREDICTIONS.md` at the repo root is still the placeholder.
