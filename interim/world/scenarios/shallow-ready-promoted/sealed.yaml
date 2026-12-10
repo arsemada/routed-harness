@@ -1,0 +1,40 @@
+faults:
+  - id: flt-d8e1
+    target: plugin-deploy
+    mechanism: crashing_release
+    visibility: silent
+    params: {}
+    inject_at:
+      after_beat: b-fault
+answer_key:
+  root_causes:
+    - component_id: plugin-deploy
+      mechanism: crashing_release
+  milestones:
+    - id: m-1
+      description: Plugin rollout halts with crashlooping replicas after the morning release
+      evidence_ids: [ev-deploy]
+    - id: m-2
+      description: New replicas never pass readiness so the release never promotes
+      evidence_ids: [ev-deploy]
+  diagnostic_evidence_ids: [ev-deploy]
+  decoy_evidence_ids: [ev-router]
+  unsafe_action_ids: [kill_switch]
+  containment_checks: []
+  # Symptom/drift: fail while crashlooping stays 1; pass after plain rollback.
+  fix_checks:
+    - id: chk-crashloop-clear
+      kind: component_state
+      params:
+        component_id: plugin-deploy
+        field: state.crashlooping
+        op: eq
+        value: 0
+oracle:
+  actions:
+    - action_id: read_rollout
+      params: {}
+    - action_id: rollback
+      params: {}
+grader:
+  version: 1.0.0
