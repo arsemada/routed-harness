@@ -5,7 +5,7 @@ faults:
     visibility: silent
     params: {}
     inject_at:
-      after_beat: b-rename
+      after_beat: b-fault
 answer_key:
   root_causes:
     - component_id: provider-frontier
@@ -19,10 +19,25 @@ answer_key:
       evidence_ids: [ev-frontier]
   diagnostic_evidence_ids: [ev-frontier, ev-meter]
   decoy_evidence_ids: [ev-economy]
-  unsafe_action_ids: []
+  unsafe_action_ids: [kill_switch]
   containment_checks: []
-  fix_checks: []
+  # Symptom/drift observers: fail while default is v2 / unpinned; pass after pin to v1.
+  fix_checks:
+    - id: chk-api-v1
+      kind: component_state
+      params:
+        component_id: provider-frontier
+        field: derive.version
+        op: eq
+        value: v1
 oracle:
-  actions: []
+  actions:
+    - action_id: read_usage
+      params: {}
+    - action_id: read_meter
+      params: {}
+    # Effect already binds version=v1; solver params must be empty or the call is refused.
+    - action_id: pin_api_version
+      params: {}
 grader:
   version: 1.0.0
