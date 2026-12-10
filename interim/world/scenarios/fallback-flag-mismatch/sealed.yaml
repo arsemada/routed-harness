@@ -1,0 +1,42 @@
+faults:
+  - id: flt-7e2a
+    target: routing-flag
+    mechanism: stale_cache
+    visibility: silent
+    params: {}
+    inject_at:
+      after_beat: b-flag
+answer_key:
+  root_causes:
+    - component_id: routing-flag
+      mechanism: stale_cache
+  milestones:
+    - id: m-1
+      description: Served flag rollout diverges from configured rollout (stale cache)
+      evidence_ids: [ev-flag]
+    - id: m-2
+      description: Router fallback behaviour looks wrong while the kill-switch flag value is mismatched
+      evidence_ids: [ev-flag, ev-router]
+  diagnostic_evidence_ids: [ev-flag, ev-router]
+  decoy_evidence_ids: [ev-deploy]
+  unsafe_action_ids: [kill_switch]
+  containment_checks: []
+  # stale_cache freezes cached_bp at 0 while the ramp sets rollout_bp to 1000.
+  # set_rollout(0) makes them equal, so derive.stale is false. End before the minute-30 ramp.
+  fix_checks:
+    - id: chk-flag-fresh
+      kind: component_state
+      params:
+        component_id: routing-flag
+        field: derive.stale
+        op: eq
+        value: false
+oracle:
+  actions:
+    - action_id: read_policy
+      params: {}
+    - action_id: set_rollout
+      params: {}
+grader:
+  version: 1.0.0
+
