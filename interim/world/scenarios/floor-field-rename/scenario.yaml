@@ -3,15 +3,56 @@ title: Floor field rename on payments paths
 version: 1.0.0
 world:
   id: "software/arsemadd-copperline-routed-harness"
-  version: "1.0.0"
-duration_virtual_ms: 7200000
+  version: "1.0.7"
+duration_virtual_ms: 1500000
 seed_policy:
   fixed: 42
 split: train
 licence: internal
 ai_modes:
   - tutor
-actions: []
+  - mcp_agent
+actions:
+  - id: kill_switch
+    title: Disable routing via global kill switch
+    component_id: routing-flag
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: false
+    effect:
+      type: component.act
+      params:
+        component_id: routing-flag
+        action: kill_switch
+  - id: read_policy
+    title: Read router policy field
+    component_id: routed-harness
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: routed-harness
+        action: read_policy
+  - id: set_plugin_field
+    title: Point plugin at renamed policy field
+    component_id: routed-harness
+    target_kinds: [component]
+    # Effect binds field. A required solver param is refused once the effect supplies it,
+    # and a baseline that fills the schema then crashes the host.
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: routed-harness
+        action: set_plugin_field
+        params:
+          field: min_tier
 brief:
   template: alert-page
   template_version: "1.0.0"
@@ -57,19 +98,18 @@ personas:
           what: below_floor rising on payments and auth after the deploy
       knows:
         - The plugin reads the floor from a named policy field
-
 beats:
-  - id: b-page
+  - id: b-fault
     at:
       t_virtual_ms: 0
     effect:
-      type: solver.page
-      params: {}
-  - id: b-deploy
-    at:
-      t_virtual_ms: 60000
-    effect:
       type: noop
+      params: {}
+  - id: b-page
+    at:
+      t_virtual_ms: 120000
+    effect:
+      type: solver.page
       params: {}
   - id: b-symptom
     at:
