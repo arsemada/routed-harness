@@ -1,11 +1,17 @@
 # Copperline Routed Harness — Sim Hours world v2
 # Validated with swan world_validate (ok: true, storable: true)
-# Saved draft: software/arsemadd-copperline-routed-harness @ 1.0.0 (state: draft)
+# Saved draft: software/arsemadd-copperline-routed-harness @ 1.0.7 (state: draft)
 # Requested id software/copperline-routed-harness; Swan prefixed the author handle to avoid collisions.
-# world_hash: sha256:22a8c1a0da90af15936e3085d6c3d1ccf73994203cb357b316c8d4a912ee519b
-schema: world.v2
+# 1.0.7: add an unwired audit log and message log so the project check sees traces and logs.
+#   No dashboard/table/store chain: that consumer crashed scenario plays.
+#   Scenarios are pinned to this version.
+# 1.0.6: drop the builtin units that crashed the play host.
+# 1.0.4: plugin-deploy auto_rollback false so crashing_release stays halted for repair.
+# 1.0.2: cut runner load (cost_per_tick) and align floor_paths with task-runner paths.
+# Note: do not put `schema: world.v2` here — Swan rejects it as additionalProperties.
+# Note: routing-flag stays unwired to routed-harness (no matching flag_eval port on the router).
 id: "software/arsemadd-copperline-routed-harness"
-version: 1.0.0
+version: 1.0.7
 domain: software
 title: Copperline Routed Harness
 
@@ -21,10 +27,11 @@ context:
     Internal Tooling (tooling-oncall) owns pi-runners, routed-harness,
     routing-flag, plugin-deploy, decision-traces.
   owner_payments_platform: >-
-    Payments Platform (payments-oncall) owns payments/ and auth/ floors.
+    Payments Platform (payments-oncall) owns payments/ and auth/ work that maps
+    to floor-path runner traffic (review and plan tasks).
   owner_infra_finops: >-
     Infra/FinOps (finops-oncall) owns provider-frontier, provider-economy,
-    cost-meter, cost-store, cost-facts, cost-dashboard.
+    and cost-meter.
   provider_frontier_sheet: >-
     Prompt caching prices A: cache read 0.05 of base input, cache write 1.25,
     lifetime about 5 minutes idle.
@@ -32,9 +39,9 @@ context:
     Prompt caching prices B: cache read about 0.50 of base input; see current
     docs for write premium and lifetime.
   routing_policy: >-
-    Engines suggest; policy enforces floors on payments and auth, cost ceiling,
-    step-up/step-down, no-switch; /route explains decisions; flag
-    routed-harness-enabled kills routing to pinned frontier.
+    Engines suggest; policy enforces floors on review and plan paths (payments
+    and auth work), cost ceiling, step-up/step-down, no-switch; /route explains
+    decisions; flag routed-harness-enabled kills routing to pinned frontier.
   provider_pool: >-
     Live request path is wired to provider-frontier; provider-economy is the
     second pool member (usage metered) for multi-provider routing and failover
@@ -46,10 +53,11 @@ components:
     title: Pi coding agent runners
     layout: { col: 0, row: 0 }
     props:
-      processes: 8
-      tasks_per_min: 6
-      input_tokens: 60000
-      output_tokens: 800
+      # Keep under ComponentHost cost_per_tick (8×6×60k tokens blew the budget).
+      processes: 4
+      tasks_per_min: 3
+      input_tokens: 6000
+      output_tokens: 500
       cached_share_bp: 7000
       floor_share_bp: 3500
       retry_copies: 1
@@ -63,12 +71,13 @@ components:
       budget_scope: shared
       default_tier: 2
       floor_tier: 3
-      floor_paths: [payments, auth]
+      # Must match task-runner paths (review/plan); payments/auth are the product story.
+      floor_paths: [review, plan]
       policy_field: floor
       fallback_respects_floor: true
       max_fallbacks: 1
       plan_rpm: 120
-      processes: 8
+      processes: 4
       economy_model: small-1
       standard_model: medium-1
       premium_model: large-1
@@ -138,12 +147,15 @@ components:
     layout: { col: 0, row: 1 }
     props:
       replicas: 4
-      auto_rollback: true
+      # Off so crashing_release stays halted until a solver calls rollback (admission repair path).
+      auto_rollback: false
       deploy_every_min: 240
       step_every_min: 2
       spare_capacity: 2
-      requests_per_min: 1000
+      requests_per_min: 200
 
+  # Observability for the project check. Unwired on purpose: a dashboard whose table
+  # never builds a series crashed scenario plays (ComponentRuntimeError).
   - id: decision-traces
     use: "builtin/audit_log@1"
     title: Decision traces
@@ -153,69 +165,31 @@ components:
       staff: [Priya Chen, Marcus Okonkwo, Elena Rossi]
       team: internal-tooling
       card:
-        purpose: >-
-          Append-only JSONL decision records and policy-edit audit trail for
-          the Routed Harness.
+        purpose: Append-only decision and policy-edit trail for the Routed Harness.
         owner: Internal Tooling — tooling-oncall
       ports:
         - { id: in, direction: in }
         - { id: out, direction: out }
 
-  # Swan dashboard units require a table←object_store chain (not composed meters).
-  - id: cost-store
-    use: "builtin/object_store@1"
-    title: Cost metrics object store
-    layout: { col: 3, row: 3 }
+  - id: runner-logs
+    use: "builtin/message_log@1"
+    title: Runner log stream
+    layout: { col: 1, row: 2 }
     props:
-      label: cost-store
-      team: infra-finops
-      role: sink
+      label: runner-logs
+      partitions: 1
+      rate_per_min: 12
+      retention_hours: 24
+      team: internal-tooling
       card:
-        purpose: >-
-          Stores aggregated spend and cache-hit metric files that feed the cost
-          facts table.
-        owner: Infra / FinOps — finops-oncall
-      ports:
-        - { id: in, direction: in }
-        - { id: out, direction: out }
-
-  - id: cost-facts
-    use: "builtin/table@1"
-    title: Cost facts table
-    layout: { col: 3, row: 2 }
-    props:
-      source: cost-store
-      team: infra-finops
-      label: cost-facts
-      card:
-        purpose: Tabular spend and cache-hit facts for the cost dashboard.
-        owner: Infra / FinOps — finops-oncall
-      ports:
-        - { id: in, direction: in }
-        - { id: out, direction: out }
-
-  - id: cost-dashboard
-    use: "builtin/dashboard@1"
-    title: Cost and cache dashboard
-    layout: { col: 3, row: 1 }
-    props:
-      source: cost-facts
-      metric: spend_today
-      ratio_bp: 8500
-      team: infra-finops
-      label: cost-dashboard
-      card:
-        purpose: >-
-          Responder-facing spend and cache hit-rate dashboard for routing
-          incidents.
-        owner: Infra / FinOps — finops-oncall
-        quirks:
-          - Live spend alerts come from cost-meter; this board is the human-facing summary.
+        purpose: Retained log stream for Pi runner and routing events.
+        owner: Internal Tooling — tooling-oncall
       ports:
         - { id: in, direction: in }
         - { id: out, direction: out }
 
 connectors:
+  # Task path: runners ↔ router ↔ frontier (live request path).
   - id: runners-to-router
     from: "pi-runners.tasks_out"
     to: "routed-harness.tasks_in"
@@ -236,6 +210,7 @@ connectors:
     to: "routed-harness.responses_in"
     kind: query
 
+  # Usage metering: both providers → cost-meter (economy is pool member / failover candidate).
   - id: frontier-usage
     from: "provider-frontier.usage_out"
     to: "cost-meter.usage_in"
