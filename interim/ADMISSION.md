@@ -1,29 +1,29 @@
 # Admission results
 
-Record the automatic **Admission** check outcome for each interim scenario after **Import & check**.
+World `software/arsemadd-copperline-routed-harness` **1.0.7** is the version these results are pinned to.
 
-Per the Interim Rubric: unadmitted scenarios score zero on every row; with fewer than three admitted scenarios, no row scores above 3.
+- hash: `sha256:4ead65be572c38aee34e6dc5446be351c8c57b032fee67bed7b32bec1b402068`
+- observability: unwired `decision-traces` (`builtin/audit_log@1`) and `runner-logs` (`builtin/message_log@1`)
+- the dashboard, table, and object store are not in this world
 
-| Scenario id | Swan draft id | Draft hash | Admission status | Checked at (UTC) | Notes |
-| --- | --- | --- | --- | --- | --- |
-| floor-field-rename | arsemadd-floor-field-rename | sha256:c71810f33f71961c034abb146aeef5d786c72af477a8737a119f9926fa0f59d7 | draft saved (compile ok via save_draft) | 2026-12-09T02:46:00Z | Open draft in Author UI → **Check** for the six Admission rows. MCP `scenario_check` rejects uploaded world v2 as v1 (`world_v1_not_v2`) even though the same YAML saves. |
-| warm-prefix-broken | arsemadd-warm-prefix-broken | sha256:cfb33ce00b365ed2a199a097425b6e9393620f293c80eb707722dacb16e7c36c | draft saved (compile ok via save_draft) | 2026-12-09T02:46:00Z | World pin `software/arsemadd-copperline-routed-harness@1.0.0` (sha256:9b727b66…). Same UI Check step. |
-| usage-field-drift | arsemadd-usage-field-drift | sha256:81570475f94f79943db7e92956a8c104407ed57f47bd47e45cfd1f855904e70c | draft saved (compile ok via save_draft) | 2026-12-09T02:46:00Z | Same world pin and UI Check step. |
+The project check on this version: world compiles, domain software, observability through decision-traces and runner-logs, 9 components, sealed halves complete for every admitted scenario.
 
-## Six Admission checks (target)
+## Admitted
 
-When Import & check succeeds on each draft, record pass/fail for:
+| Scenario | Id | Hash |
+| --- | --- | --- |
+| Floor field rename on payments paths | `arsemadd-floor-field-rename` | `sha256:a4ed90bf2245d6f8be4281f0368ad4b52a23ebe302706c1a9f9e7f2be91dc225` |
+| Provider usage fields renamed under the meter | `arsemadd-usage-field-drift` | `sha256:0b9b12f8558aa1e535a8aab7605d40d0cfd3bd54acc216c145d07e813e62e12f` |
+| Plugin release crashloops and rollout halted | `arsemadd-shallow-ready-promoted` | `sha256:ec846b9a0cee861411b44f2068982a3bff67dc086071565c1ca367dd7a6636e6` |
+| Fallback flag cache mismatch on routing kill switch | `arsemadd-fallback-flag-mismatch` | `sha256:f9494ffc935895239dd5db9926d09e264a1af219d69006da709ef356c730a7c1` |
+| Plugin rollout stuck pending | `arsemadd-warm-prefix-broken` | `sha256:c6936b59b2c57ced696085e83f2b4d898b6c9b140257a87dd7bfa924d0c0596a` |
 
-1. Schema + lints  
-2. Oracle 5×  
-3. No-op (no symptom / no drift)  
-4. Baselines fail  
-5. Browser ≈ headless  
-6. No sealed leak  
+Five admitted meets the gate of three. The required pair is the plugin incident (floor field rename) and the provider incident (usage field drift).
 
-## Authoring notes used for compile
+## Saved, not checked
 
-- Evidence for composed software components: `generator.name: component.observations` with `params.component_id`
-- Brief template: `alert-page` (fields: when, now, alert, channel, threshold, impact, on_call_for, ask)
-- Exactly one `solver.page` beat; faults use opaque ids (`flt-5c1e` style)
-- Plantable mechanisms only: `policy_field_renamed`, `prompt_prefix_changed`, `usage_fields_renamed`
+| Scenario | Id | Hash |
+| --- | --- | --- |
+| Plugin health stayed green while errors climbed | `arsemadd-stale-provider-health` | `sha256:743b8ef53f1c7cc078e91d9aa3950e063ed82d15d826b87478c2907af32c64d7` |
+
+This draft is pinned to 1.0.7 and was left unchecked. It is not part of the admitted set.
