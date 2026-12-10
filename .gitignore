@@ -51,5 +51,12 @@ Desktop.ini
 .vscode/
 *.code-workspace
 
+# Swan upload scratch (base64 payloads and local JSON copies of drafts)
+interim/world/_b64/
+interim/world/_b64_upload/
+interim/world/_world.json
+interim/world/_world_*.json
+interim/world/_validate_args.json
+
 # Jupyter
 .ipynb_checkpoints/
