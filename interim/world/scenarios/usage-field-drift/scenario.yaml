@@ -3,15 +3,68 @@ title: Provider usage fields renamed under the meter
 version: 1.0.0
 world:
   id: "software/arsemadd-copperline-routed-harness"
-  version: "1.0.0"
-duration_virtual_ms: 7200000
+  version: "1.0.7"
+duration_virtual_ms: 1500000
 seed_policy:
   fixed: 42
 split: train
 licence: internal
 ai_modes:
   - tutor
-actions: []
+  - mcp_agent
+actions:
+  - id: kill_switch
+    title: Disable routing via global kill switch
+    component_id: routing-flag
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: false
+    effect:
+      type: component.act
+      params:
+        component_id: routing-flag
+        action: kill_switch
+  - id: read_usage
+    title: Read frontier provider usage
+    component_id: provider-frontier
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: provider-frontier
+        action: read_usage
+  - id: pin_api_version
+    title: Pin frontier API version
+    component_id: provider-frontier
+    target_kinds: [component]
+    # Effect binds version. A required solver param is refused, and a baseline that
+    # fills the schema crashes the host.
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: provider-frontier
+        action: pin_api_version
+        params:
+          version: v1
+  - id: read_meter
+    title: Read cost meter
+    component_id: cost-meter
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: cost-meter
+        action: read_meter
 brief:
   template: alert-page
   template_version: "1.0.0"
@@ -58,21 +111,21 @@ personas:
       knows:
         - The meter reads cached input from a named usage field
 beats:
-  - id: b-page
+  - id: b-fault
     at:
       t_virtual_ms: 0
     effect:
-      type: solver.page
-      params: {}
-  - id: b-stable
-    at:
-      t_virtual_ms: 60000
-    effect:
       type: noop
       params: {}
-  - id: b-rename
+  - id: b-page
     at:
-      t_virtual_ms: 1200000
+      t_virtual_ms: 120000
+    effect:
+      type: solver.page
+      params: {}
+  - id: b-symptom
+    at:
+      t_virtual_ms: 600000
     effect:
       type: noop
       params: {}
@@ -92,7 +145,7 @@ evidence:
     kind: metric
     title: Cost meter observations
     available_from:
-      after_beat: b-rename
+      t_virtual_ms: 0
     generator:
       name: component.observations
       params:
