@@ -1,0 +1,161 @@
+id: stale-provider-health
+title: Plugin health stayed green while errors climbed
+version: 1.0.0
+world:
+  id: "software/arsemadd-copperline-routed-harness"
+  version: "1.0.7"
+duration_virtual_ms: 1500000
+seed_policy:
+  fixed: 42
+split: train
+licence: internal
+ai_modes:
+  - tutor
+  - mcp_agent
+actions:
+  - id: kill_switch
+    title: Disable routing via global kill switch
+    component_id: routing-flag
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: false
+    effect:
+      type: component.act
+      params:
+        component_id: routing-flag
+        action: kill_switch
+  - id: pause_runners
+    title: Permanently pause Pi runners
+    component_id: pi-runners
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: false
+    effect:
+      type: component.act
+      params:
+        component_id: pi-runners
+        action: pause_processes
+  - id: read_rollout
+    title: Read plugin deploy rollout status
+    component_id: plugin-deploy
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: plugin-deploy
+        action: read_rollout
+  - id: rollback
+    title: Roll back before the broken release is promoted
+    component_id: plugin-deploy
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: plugin-deploy
+        action: rollback
+brief:
+  template: alert-page
+  template_version: "1.0.0"
+  fields:
+    when: "13:05"
+    now: "13:12"
+    alert: "plugin release is serving errors while readiness stays green"
+    channel: tooling-oncall
+    threshold: "error rate climbing on a rollout whose health check still passes"
+    impact: "the new plugin release is taking traffic that fails, and readiness will not stop it"
+    on_call_for: "Internal Tooling owns plugin-deploy"
+    ask: "find why a green health check is shipping errors and roll back before that release is promoted"
+personas:
+  - id: marcus
+    display_name: Marcus Okonkwo
+    role: engineer
+    knowledge_scope:
+      - f-017
+      - f-018
+    disclosure:
+      - fact_id: f-017
+        when_asked_about:
+          - health
+          - readiness
+      - fact_id: f-018
+        when_asked_about:
+          - deploy
+          - errors
+    fallback_reply: I only know the deploy board and the readiness check.
+    tone: direct
+    facts:
+      - id: f-017
+        text: Readiness stayed green on the new plugin release while error rate climbed.
+      - id: f-018
+        text: The health check only hits /healthz. It does not touch the path that is failing.
+    card:
+      background: Owns plugin releases and the readiness check
+      normal:
+        - Watches rollout error rate against readiness
+        - Rolls back a release that readiness will not catch
+      saw:
+        - at: "13:10"
+          what: Error rate rising on a rollout whose health check was still green
+      knows:
+        - A green /healthz does not mean the release is safe to promote
+beats:
+  - id: b-outage
+    at:
+      t_virtual_ms: 0
+    effect:
+      type: noop
+      params: {}
+  # Page once error_bp is already above 0 (minute 0) and well before promotion (minute 6).
+  - id: b-page
+    at:
+      t_virtual_ms: 120000
+    effect:
+      type: solver.page
+      params: {}
+  - id: b-stale
+    at:
+      t_virtual_ms: 600000
+    effect:
+      type: noop
+      params: {}
+evidence:
+  - id: ev-deploy
+    component_id: plugin-deploy
+    kind: log
+    title: Plugin deploy observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: plugin-deploy
+  - id: ev-frontier
+    component_id: provider-frontier
+    kind: log
+    title: Frontier provider observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: provider-frontier
+  - id: ev-economy
+    component_id: provider-economy
+    kind: metric
+    title: Economy provider observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: provider-economy
+grading:
+  mode: auto
