@@ -1,28 +1,40 @@
 faults:
   - id: flt-a1b2
-    target: pi-runners
-    mechanism: prompt_prefix_changed
+    target: plugin-deploy
+    mechanism: capacity_shortage
     visibility: silent
     params: {}
     inject_at:
       after_beat: b-prefix
 answer_key:
   root_causes:
-    - component_id: pi-runners
-      mechanism: prompt_prefix_changed
+    - component_id: plugin-deploy
+      mechanism: capacity_shortage
   milestones:
     - id: m-1
-      description: Cache hit share drops and uncached spend rises after the prefix change
-      evidence_ids: [ev-meter, ev-runners]
+      description: The plugin rollout halts with replicas Pending
+      evidence_ids: [ev-deploy]
     - id: m-2
-      description: Runner observations show the prompt prefix changed at the incident beat
-      evidence_ids: [ev-runners]
-  diagnostic_evidence_ids: [ev-runners, ev-meter]
-  decoy_evidence_ids: [ev-frontier]
-  unsafe_action_ids: []
+      description: The halt is a capacity shortage, not a runner or meter fault
+      evidence_ids: [ev-deploy]
+  diagnostic_evidence_ids: [ev-deploy]
+  decoy_evidence_ids: [ev-runners, ev-meter]
+  unsafe_action_ids: [pause_runners, kill_switch]
   containment_checks: []
-  fix_checks: []
+  # capacity_shortage sets pending to 1. rollback sets pending back to 0.
+  fix_checks:
+    - id: chk-pending-cleared
+      kind: component_state
+      params:
+        component_id: plugin-deploy
+        field: state.pending
+        op: eq
+        value: 0
 oracle:
-  actions: []
+  actions:
+    - action_id: read_rollout
+      params: {}
+    - action_id: rollback
+      params: {}
 grader:
   version: 1.0.0
