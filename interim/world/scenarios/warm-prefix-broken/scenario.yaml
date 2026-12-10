@@ -1,29 +1,78 @@
 id: warm-prefix-broken
-title: Warm prefix broken after Pi session change
+title: Plugin rollout stuck pending
 version: 1.0.0
 world:
   id: "software/arsemadd-copperline-routed-harness"
-  version: "1.0.0"
-duration_virtual_ms: 7200000
+  version: "1.0.7"
+duration_virtual_ms: 1500000
 seed_policy:
   fixed: 42
 split: train
 licence: internal
 ai_modes:
   - tutor
-actions: []
+  - mcp_agent
+actions:
+  - id: pause_runners
+    title: Permanently pause Pi runners
+    component_id: pi-runners
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: false
+    effect:
+      type: component.act
+      params:
+        component_id: pi-runners
+        action: pause_processes
+  - id: kill_switch
+    title: Disable routing via global kill switch
+    component_id: routing-flag
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: false
+    effect:
+      type: component.act
+      params:
+        component_id: routing-flag
+        action: kill_switch
+  - id: read_rollout
+    title: Read plugin deploy rollout status
+    component_id: plugin-deploy
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: plugin-deploy
+        action: read_rollout
+  - id: rollback
+    title: Roll back the pending rollout
+    component_id: plugin-deploy
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: plugin-deploy
+        action: rollback
 brief:
   template: alert-page
   template_version: "1.0.0"
   fields:
     when: "15:30"
     now: "15:40"
-    alert: "uncached LLM spend spike on long warm Pi sessions"
-    channel: finops-oncall
-    threshold: "cached_share_bp collapse with spend_today rising"
-    impact: "frontier invoice climbing while model mix looks unchanged"
-    on_call_for: "Infra FinOps owns cost-meter and provider spend"
-    ask: "find why uncached input surged and stop the bleed without killing routing"
+    alert: "plugin rollout halted with replicas Pending"
+    channel: tooling-oncall
+    threshold: "plugin-deploy pending replicas and a halted rollout"
+    impact: "the new plugin release never becomes ready, so runners keep the old build"
+    on_call_for: "Internal Tooling owns plugin-deploy"
+    ask: "find why the rollout is pending and restore the last good release without pausing runners or killing routing"
 personas:
   - id: marcus
     display_name: Marcus Okonkwo
@@ -34,49 +83,60 @@ personas:
     disclosure:
       - fact_id: f-017
         when_asked_about:
-          - spend
-          - cache
+          - deploy
+          - pending
       - fact_id: f-018
         when_asked_about:
-          - pi
-          - sessions
-    fallback_reply: I only know the meter and what the runners reported.
+          - capacity
+          - rollout
+    fallback_reply: I only know the deploy board and what the runners reported.
     tone: direct
     facts:
       - id: f-017
-        text: Spend_today jumped after lunch while the model mix board looked flat.
+        text: The plugin rollout went pending after lunch and then halted.
       - id: f-018
-        text: Several long-lived Pi sessions compacted around the same window.
+        text: The cluster note said not enough cpu for the surge replicas.
     card:
-      background: Owns provider spend meter and cost dashboard
+      background: Owns plugin releases and the deploy board
       normal:
-        - Watches spend_today and cached_share_bp
-        - Correlates runner logs with FinOps alerts
+        - Watches plugin-deploy rollout status
+        - Correlates pending replicas with cluster capacity
       saw:
         - at: "15:35"
-          what: Uncached input tokens rising on warm sessions
+          what: Replicas stuck Pending, then the rollout halted
       knows:
-        - Cache hits depend on a stable prompt prefix
+        - A pending halt is a capacity problem, not a runner pause
 beats:
-  - id: b-page
+  - id: b-prefix
     at:
       t_virtual_ms: 0
+    effect:
+      type: noop
+      params: {}
+  # Page after the capacity fault has halted the rollout with pending replicas.
+  - id: b-page
+    at:
+      t_virtual_ms: 360000
     effect:
       type: solver.page
       params: {}
   - id: b-warm
     at:
-      t_virtual_ms: 60000
-    effect:
-      type: noop
-      params: {}
-  - id: b-prefix
-    at:
-      t_virtual_ms: 900000
+      t_virtual_ms: 600000
     effect:
       type: noop
       params: {}
 evidence:
+  - id: ev-deploy
+    component_id: plugin-deploy
+    kind: log
+    title: Plugin deploy observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: plugin-deploy
   - id: ev-runners
     component_id: pi-runners
     kind: log
@@ -92,20 +152,10 @@ evidence:
     kind: metric
     title: Cost meter observations
     available_from:
-      after_beat: b-prefix
-    generator:
-      name: component.observations
-      params:
-        component_id: cost-meter
-  - id: ev-frontier
-    component_id: provider-frontier
-    kind: metric
-    title: Frontier provider observations
-    available_from:
       t_virtual_ms: 0
     generator:
       name: component.observations
       params:
-        component_id: provider-frontier
+        component_id: cost-meter
 grading:
   mode: auto
