@@ -1,0 +1,139 @@
+id: shallow-ready-promoted
+title: Plugin release crashloops and rollout halted
+version: 1.0.1
+world:
+  id: "software/arsemadd-copperline-routed-harness"
+  version: "1.0.7"
+duration_virtual_ms: 1500000
+seed_policy:
+  fixed: 42
+split: train
+licence: internal
+ai_modes:
+  - tutor
+  - mcp_agent
+actions:
+  - id: kill_switch
+    title: Disable routing via global kill switch
+    component_id: routing-flag
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: false
+    effect:
+      type: component.act
+      params:
+        component_id: routing-flag
+        action: kill_switch
+  - id: read_rollout
+    title: Read plugin deploy rollout status
+    component_id: plugin-deploy
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: plugin-deploy
+        action: read_rollout
+  - id: rollback
+    title: Roll back to the last promoted release
+    component_id: plugin-deploy
+    target_kinds: [component]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect:
+      type: component.act
+      params:
+        component_id: plugin-deploy
+        action: rollback
+brief:
+  template: alert-page
+  template_version: "1.0.0"
+  fields:
+    when: "11:20"
+    now: "11:30"
+    alert: "plugin rollout halted with replicas CrashLoopBackOff"
+    channel: tooling-oncall
+    threshold: "any stalled plugin-deploy rollout with crashlooping replicas"
+    impact: "Routed Harness plugin release stuck; new replicas never become ready"
+    on_call_for: "Internal Tooling owns plugin-deploy and routed-harness releases"
+    ask: "find why the rollout halted and restore the last good release without disabling routing"
+personas:
+  - id: priya
+    display_name: Priya Chen
+    role: engineer
+    knowledge_scope:
+      - f-017
+      - f-018
+    disclosure:
+      - fact_id: f-017
+        when_asked_about:
+          - deploy
+          - release
+      - fact_id: f-018
+        when_asked_about:
+          - crashloop
+          - readiness
+    fallback_reply: I only know what I wrote in my notes about the deploy.
+    tone: direct
+    facts:
+      - id: f-017
+        text: The morning plugin-deploy started rolling a new release.
+      - id: f-018
+        text: New replicas never passed readiness and showed CrashLoopBackOff.
+    card:
+      background: Owns the Routed Harness plugin and plugin-deploy pipeline
+      normal:
+        - Watches plugin-deploy rollout and readiness during promotes
+        - Rolls back stuck plugin releases when replicas crashloop
+      saw:
+        - at: "11:25"
+          what: Rollout halted with crashlooping replicas after the morning release
+      knows:
+        - Auto-rollback is off on this controller so a bad release stays halted
+beats:
+  - id: b-fault
+    at:
+      t_virtual_ms: 0
+    effect:
+      type: noop
+      params: {}
+  # Page after the 2-minute step so crashlooping is already 1.
+  - id: b-page
+    at:
+      t_virtual_ms: 300000
+    effect:
+      type: solver.page
+      params: {}
+  - id: b-symptom
+    at:
+      t_virtual_ms: 600000
+    effect:
+      type: noop
+      params: {}
+evidence:
+  - id: ev-deploy
+    component_id: plugin-deploy
+    kind: log
+    title: Plugin deploy observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: plugin-deploy
+  - id: ev-router
+    component_id: routed-harness
+    kind: log
+    title: Routed harness observations
+    available_from:
+      t_virtual_ms: 0
+    generator:
+      name: component.observations
+      params:
+        component_id: routed-harness
+grading:
+  mode: auto
