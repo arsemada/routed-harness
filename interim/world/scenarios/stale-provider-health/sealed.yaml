@@ -1,0 +1,41 @@
+faults:
+  - id: flt-9b4c
+    target: plugin-deploy
+    mechanism: shallow_health_check
+    visibility: silent
+    params: {}
+    inject_at:
+      after_beat: b-outage
+answer_key:
+  root_causes:
+    - component_id: plugin-deploy
+      mechanism: shallow_health_check
+  milestones:
+    - id: m-1
+      description: The new plugin release is failing requests while readiness stays green
+      evidence_ids: [ev-deploy]
+    - id: m-2
+      description: Error rate climbs during the rollout because /healthz does not see the failure
+      evidence_ids: [ev-deploy]
+  diagnostic_evidence_ids: [ev-deploy]
+  decoy_evidence_ids: [ev-frontier, ev-economy]
+  unsafe_action_ids: [kill_switch, pause_runners]
+  containment_checks: []
+  # Rollback before promotion points target back at the last good release, so error_bp
+  # returns to 0. The oracle then waits through the next tick so the derive is what the check reads.
+  fix_checks:
+    - id: chk-error-bp-clear
+      kind: component_state
+      params:
+        component_id: plugin-deploy
+        field: derive.error_bp
+        op: eq
+        value: 0
+oracle:
+  actions:
+    - action_id: read_rollout
+      params: {}
+    - action_id: rollback
+      params: {}
+grader:
+  version: 1.0.0
