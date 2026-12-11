@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/arsemada/routed-harness/policy/routing-policy.schema.json",
+  "title": "Routed Harness Routing Policy",
+  "description": "Strict fail-closed schema for policy/routing-policy.json. Unknown keys are rejected so field renames (e.g. floor -> min_tier) cannot silently disable guardrails.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "policy_version",
+    "policy_name",
+    "kill_switch",
+    "defaults",
+    "allowed_efforts",
+    "models",
+    "path_floors",
+    "cost_ceiling",
+    "latency_target",
+    "step_up",
+    "step_down",
+    "no_switch"
+  ],
+  "properties": {
+    "policy_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "policy_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kill_switch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "env_var", "fallback_model_id", "fallback_effort"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "env_var": { "type": "string", "minLength": 1 },
+        "fallback_model_id": { "type": "string", "minLength": 1 },
+        "fallback_effort": { "type": "string", "enum": ["low", "medium", "high"] }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_id", "effort"],
+      "properties": {
+        "model_id": { "type": "string", "minLength": 1 },
+        "effort": { "type": "string", "enum": ["low", "medium", "high"] }
+      }
+    },
+    "allowed_efforts": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["low", "medium", "high"] }
+    },
+    "models": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "provider",
+          "api_model",
+          "tier",
+          "label",
+          "input_per_mtok_usd",
+          "output_per_mtok_usd",
+          "cache_read_multiplier",
+          "cache_write_multiplier",
+          "cache_ttl_sec",
+          "expected_p95_latency_ms",
+          "supports_thinking"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "provider": { "type": "string", "minLength": 1 },
+          "api_model": { "type": "string", "minLength": 1 },
+          "tier": { "type": "integer", "minimum": 1, "maximum": 3 },
+          "label": { "type": "string", "minLength": 1 },
+          "input_per_mtok_usd": { "type": "number", "exclusiveMinimum": 0 },
+          "output_per_mtok_usd": { "type": "number", "exclusiveMinimum": 0 },
+          "cache_read_multiplier": { "type": "number", "minimum": 0, "maximum": 1 },
+          "cache_write_multiplier": { "type": "number", "minimum": 1, "maximum": 5 },
+          "cache_ttl_sec": { "type": "integer", "minimum": 1 },
+          "expected_p95_latency_ms": { "type": "integer", "minimum": 1 },
+          "supports_thinking": { "type": "boolean" }
+        }
+      }
+    },
+    "path_floors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pattern", "floor", "min_effort", "reason"],
+        "properties": {
+          "pattern": { "type": "string", "minLength": 1 },
+          "floor": { "type": "integer", "minimum": 1, "maximum": 3 },
+          "min_effort": { "type": "string", "enum": ["low", "medium", "high"] },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "cost_ceiling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["per_task_usd", "soft_warn_ratio", "hard_stop_usd"],
+      "properties": {
+        "per_task_usd": { "type": "number", "exclusiveMinimum": 0 },
+        "soft_warn_ratio": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "hard_stop_usd": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "latency_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_p95_latency_ms"],
+      "properties": {
+        "max_p95_latency_ms": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "step_up": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consecutive_failures", "repeated_region_edits", "stalled_turns"],
+      "properties": {
+        "consecutive_failures": { "type": "integer", "minimum": 1 },
+        "repeated_region_edits": { "type": "integer", "minimum": 1 },
+        "stalled_turns": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "step_down": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consecutive_clean_turns", "allow_on_read_only"],
+      "properties": {
+        "consecutive_clean_turns": { "type": "integer", "minimum": 1 },
+        "allow_on_read_only": { "type": "boolean" }
+      }
+    },
+    "no_switch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_turns_between_switches",
+        "max_immediate_switch_penalty_usd",
+        "max_payback_calls"
+      ],
+      "properties": {
+        "min_turns_between_switches": { "type": "integer", "minimum": 0 },
+        "max_immediate_switch_penalty_usd": { "type": "number", "minimum": 0 },
+        "max_payback_calls": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

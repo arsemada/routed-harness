@@ -1,0 +1,107 @@
+{
+  "policy_version": "1.0.0",
+  "policy_name": "copperline-routed-harness-default",
+  "kill_switch": {
+    "enabled": true,
+    "env_var": "ROUTED_HARNESS_ENABLED",
+    "fallback_model_id": "anthropic/claude-opus-4-5",
+    "fallback_effort": "high"
+  },
+  "defaults": {
+    "model_id": "anthropic/claude-sonnet-4-5",
+    "effort": "medium"
+  },
+  "allowed_efforts": ["low", "medium", "high"],
+  "models": [
+    {
+      "id": "anthropic/claude-opus-4-5",
+      "provider": "anthropic",
+      "api_model": "claude-opus-4-5",
+      "tier": 3,
+      "label": "Frontier",
+      "input_per_mtok_usd": 5.0,
+      "output_per_mtok_usd": 25.0,
+      "cache_read_multiplier": 0.05,
+      "cache_write_multiplier": 1.25,
+      "cache_ttl_sec": 300,
+      "expected_p95_latency_ms": 4500,
+      "supports_thinking": true
+    },
+    {
+      "id": "anthropic/claude-sonnet-4-5",
+      "provider": "anthropic",
+      "api_model": "claude-sonnet-4-5",
+      "tier": 2,
+      "label": "Standard",
+      "input_per_mtok_usd": 3.0,
+      "output_per_mtok_usd": 15.0,
+      "cache_read_multiplier": 0.1,
+      "cache_write_multiplier": 1.25,
+      "cache_ttl_sec": 300,
+      "expected_p95_latency_ms": 2800,
+      "supports_thinking": true
+    },
+    {
+      "id": "openai/gpt-4.1-mini",
+      "provider": "openai",
+      "api_model": "gpt-4.1-mini",
+      "tier": 1,
+      "label": "Economy",
+      "input_per_mtok_usd": 0.4,
+      "output_per_mtok_usd": 1.6,
+      "cache_read_multiplier": 0.5,
+      "cache_write_multiplier": 1.0,
+      "cache_ttl_sec": 300,
+      "expected_p95_latency_ms": 1400,
+      "supports_thinking": false
+    }
+  ],
+  "path_floors": [
+    {
+      "pattern": "payments/**",
+      "floor": 3,
+      "min_effort": "high",
+      "reason": "Payments code carries direct financial risk and must stay on Tier 3."
+    },
+    {
+      "pattern": "auth/**",
+      "floor": 3,
+      "min_effort": "high",
+      "reason": "Authentication and session logic must stay on Tier 3."
+    },
+    {
+      "pattern": "security/**",
+      "floor": 3,
+      "min_effort": "high",
+      "reason": "Security-critical code must stay on Tier 3."
+    },
+    {
+      "pattern": "migrations/**",
+      "floor": 2,
+      "min_effort": "medium",
+      "reason": "Schema migrations require at least Tier 2."
+    }
+  ],
+  "cost_ceiling": {
+    "per_task_usd": 2.5,
+    "soft_warn_ratio": 0.8,
+    "hard_stop_usd": 3.5
+  },
+  "latency_target": {
+    "max_p95_latency_ms": 5000
+  },
+  "step_up": {
+    "consecutive_failures": 2,
+    "repeated_region_edits": 3,
+    "stalled_turns": 3
+  },
+  "step_down": {
+    "consecutive_clean_turns": 3,
+    "allow_on_read_only": true
+  },
+  "no_switch": {
+    "min_turns_between_switches": 2,
+    "max_immediate_switch_penalty_usd": 0.02,
+    "max_payback_calls": 3
+  }
+}
