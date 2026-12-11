@@ -1,16 +1,22 @@
 # Predictions
 
-For each interim routing-failure scenario, state the probability that it will appear in **this repository’s own runs** during Week 1.
+For each interim routing-failure scenario in `interim/world/scenarios/`, this table states the probability (`[0, 1]`) that its underlying failure mode will appear in **this repository's own Week 1 runs** (Pi `@earendil-works/pi-coding-agent` + our routing plugin across multi-provider Harbor / SWE-rebench trials).
 
-Requirements:
+- **Scoring:** Evaluated at the final submission against `FAILURES.md` using the Brier score, \(\frac{1}{N}\sum_{i=1}^{N}(p_i - y_i)^2\), where \(y_i \in \{0, 1\}\) indicates whether failure mode \(i\) occurred in our runs.
+- **Freeze rule:** This file is locked and committed **before** building the plugin (`plugin/`, `policy/`) or running any held-out SWE-rebench tasks (`HELDOUT.md`, `runs/`).
+- **Honesty note on timing:** The interim Sim Hours world (`1.0.7`) and five admitted scenarios were submitted on `2026-12-10` while this file was still a placeholder; these forecasts are frozen on `2026-12-11` prior to any plugin implementation or Harbor benchmark runs.
 
-- Probability in `[0, 1]` for each named scenario
-- Rationale grounded in concrete details of the world, plugin, providers, or observed runs — not placeholders, generic guesses, or identical probabilities across scenarios without justification
-- Scored later against `FAILURES.md` with a Brier score
-- Freeze before the interim deadline: edit this file in the interim submission commit; that version is the baseline used at final grading
+## Scenarios (World `1.0.7`)
 
-## Scenarios
+| Scenario id | Card title & Swan status | Underlying mechanism (see `interim/SOURCES.md`) | Probability | Reasons (grounded in world, plugin design, providers, and observations) |
+| --- | --- | --- | ---: | --- |
+| `floor-field-rename` | Floor field rename on payments paths *(admitted)* | `policy_field_renamed` — policy schema/key drift causing silent loss of minimum-tier floors | **0.15** | Low-to-moderate. Our planned policy loader (`policy/` + strict schema validator) will **fail closed** on missing required fields (`floor` / path floors) and unknown keys, preventing the silent `derive.floor = 0` bug modeled in **Policy field rename**. Residual `0.15` risk comes from early config iterations before the schema locks, or path-glob mismatches between policy rules (`payments/`, `auth/`) and real SWE-rebench repository layouts. |
+| `usage-field-drift` | Provider usage fields renamed under the meter *(admitted)* | `usage_fields_renamed` — provider usage payload/cache-token field mismatch against our cost meter | **0.65** | Highest risk. Real LLM providers in a ≥2-provider pool use incompatible usage schemas (e.g., `cached_tokens` vs. `cache_read_input_tokens` vs. `cachedContentTokenCount`, plus streaming vs. non-streaming and tool-call response differences). Even with an explicit normalizer (see **Usage field drift**, **Prompt caching prices A/B**), hitting a missing, zeroed, or mis-nested cache-read/write field on at least one provider path during live Week 1 runs is more likely than not. |
+| `fallback-flag-mismatch` | Fallback flag cache mismatch on routing kill switch *(admitted)* | `stale_cache` — stale kill-switch / routing-enabled flag state diverging from configured value | **0.25** | Moderate-low. Unlike Copperline's remote flag service with a 5-minute TTL (**Flag cache mismatch**), our Harbor runs execute in short-lived per-task containers reading a local flag/env toggle. Still, `0.25` risk remains from caching the kill-switch value once at `sessionStart`, failing to propagate `/route` or env overrides into fresh-context sub-tasks, or container env-var precedence mistakes between Harbor and Pi. |
+| `shallow-ready-promoted` | Plugin release crashloops and rollout halted *(admitted)* | `crashing_release` — plugin load crash or unhandled runtime exception halting execution | **0.45** | Moderate. While Week 1 runs do not use a multi-replica Kubernetes deploy controller (**Crashing release**), the direct harness equivalent is a Pi extension failing to load (`discoverAndLoadExtensions`), ESM/CJS packaging issues inside Docker, or an uncaught error in a session hook. In our first-hand probe (`interim/observations/pi-setmodel-compact-2026-12-09.txt`), `session.setModel` threw immediately (`No API key for test/dummy`) when auth/model scope was misconfigured, making at least one crash during container/Harbor integration plausible. |
+| `warm-prefix-broken` | Plugin rollout stuck pending *(admitted)* | `capacity_shortage` — container/host resource exhaustion, Docker stalls, or provider RPM/TPM capacity limits blocking tasks | **0.40** | Moderate. Running parallel or sequential Docker/Harbor containers for SWE-rebench (Configurations A, B, and Best) on a Windows host faces real CPU/RAM/disk pressure, Docker Desktop daemon instability (already observed offline on `2026-12-09` in `interim/SOURCES.md`), and upstream provider rate limits (`rpm`/`tpm` throttling) that stall or leave trials pending (**Rollout capacity halt**). |
+| `stale-provider-health` | Plugin health stayed green while errors climbed *(saved, not checked)* | `shallow_health_check` — shallow startup/load check passing while live routed calls fail | **0.35** | Moderate. A smoke test that only verifies the container boots, Pi imports the plugin, and `/route` registers can stay green (**Shallow health check**) while real multi-turn SWE-rebench sessions fail mid-run (e.g., model-switch errors after compaction, dropped thinking blocks, or provider tool-calling schema errors). Included transparently for completeness; clearly marked as outside the 5 admitted scenarios. |
 
-| Scenario id | Probability | Reasons |
-| --- | ---: | --- |
-| _(pending — one row per scenario once authored)_ | — | — |
+## Companion Mechanism Note (Not an Admitted Scenario)
+
+- **Warm-prefix cache invalidation (`prompt_prefix_changed`):** `warm-prefix-broken` was originally drafted around Pi compaction / prefix resets (`interim/observations/pi-setmodel-compact-2026-12-09.txt`, **Pi-setModel-compact**) before being retargeted to `capacity_shortage` for Admission. In real Week 1 runs, experiencing at least one unpriced or misestimated prompt-cache reset (e.g., from Pi `compact()`, mid-session model switching across providers, or exceeding provider cache TTL) has an estimated probability of **0.55**; if it occurs, it will be logged separately in `FAILURES.md` without altering the Brier-score set above.
