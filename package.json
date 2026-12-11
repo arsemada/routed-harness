@@ -1,0 +1,15 @@
+{
+  "name": "routed-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Policy-driven, cache-aware model routing plugin for the Pi coding agent.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "validate:policy": "node policy/validator.mjs policy/routing-policy.json",
+    "test:policy": "node --test policy/validator.test.mjs",
+    "test": "node --test policy/validator.test.mjs"
+  }
+}
