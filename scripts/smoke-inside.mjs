@@ -10,6 +10,7 @@ const extension = path.resolve("plugin/index.mjs");
 fs.rmSync(sessionDir, { recursive: true, force: true });
 fs.mkdirSync(path.dirname(tracePath), { recursive: true });
 fs.rmSync(tracePath, { force: true });
+fs.rmSync(path.resolve("traces", "session-state.json"), { force: true });
 
 function runTurn(prompt, args) {
   const result = spawnSync(
@@ -51,14 +52,20 @@ const second = routes[1];
 const secondIndex = second ? rows.indexOf(second) : -1;
 const nextUsage = rows
   .slice(secondIndex + 1)
-  .find((row) => row.event === "usage" || row.event === "usage_field_drift");
+  .find(
+    (row) =>
+      row.event === "usage" &&
+      row.provider === "nvidia" &&
+      (row.usage?.input_tokens ?? 0) > 0
+  );
 
 const proved =
   routes.length >= 2 &&
   first.model_id === "google/gemini-3.8-flash" &&
   second.model_id === "nvidia/nemotron-3.5-lightning-30b-a3b" &&
   second.model_applied === true &&
-  nextUsage?.provider === "nvidia";
+  nextUsage?.actual_usd === 0 &&
+  (nextUsage?.reference_usd ?? 0) > 0;
 
 if (!proved) {
   console.error("Smoke proof failed. Route events:");

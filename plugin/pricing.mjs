@@ -30,10 +30,48 @@ function cachedFromOpenAiUsage(usage) {
   return null;
 }
 
+const PI_USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "reasoning"];
+
+function finiteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Pi 1.10.0 puts this shape on assistant and toolResult message.usage. */
+function isPiUsage(usage) {
+  if (!usage || typeof usage !== "object") return false;
+  return PI_USAGE_FIELDS.some((key) => hasOwn(usage, key) && finiteNumber(usage[key]));
+}
+
+function fromPiUsage(usage) {
+  const hasCacheRead = hasOwn(usage, "cacheRead") && finiteNumber(usage.cacheRead);
+  const hasCacheWrite = hasOwn(usage, "cacheWrite") && finiteNumber(usage.cacheWrite);
+  const prompt = finiteNumber(usage.input) ? usage.input : 0;
+  const cacheRead = hasCacheRead ? usage.cacheRead : 0;
+  const reasoning = finiteNumber(usage.reasoning) ? usage.reasoning : 0;
+  const output = finiteNumber(usage.output) ? usage.output : 0;
+  return {
+    input_tokens: prompt + cacheRead,
+    output_tokens: output + reasoning,
+    cached_tokens: hasCacheRead ? cacheRead : null,
+    thinking_tokens: reasoning,
+    cache_write_tokens: hasCacheWrite ? usage.cacheWrite : 0,
+    field_drift: false,
+    observed_cache_field: hasCacheRead ? "cacheRead" : null,
+    actual_usd: ACTUAL_SPEND_USD,
+  };
+}
+
 /**
  * Normalizes provider usage into one shape.
- * A missing cache field is drift: cached_tokens stays null so the meter does not invent a discount.
- * A foreign cache field is still counted, and field_drift is set.
+ * Pi 1.10.0's `{ input, output, cacheRead, cacheWrite }` is accepted for every provider.
+ * Raw Google (`promptTokenCount`, `cachedContentTokenCount`) and OpenAI
+ * (`prompt_tokens`, `prompt_tokens_details.cached_tokens`) payloads are accepted too.
+ * `field_drift` is set only when none of those known token fields exist.
+ * A missing cache field stays null so the meter does not invent a discount.
+ *
+ * Pi's `input` is the uncached prompt. `cacheRead` is added into `input_tokens`
+ * so the shared meter can split uncached and cached tokens. `reasoning` is billed
+ * with output and kept separately as thinking tokens.
  *
  * @param {unknown} payload
  * @param {string} provider `google` reads cachedContentTokenCount; `nvidia` and `openai` read prompt_tokens_details.cached_tokens.
@@ -43,6 +81,7 @@ export function normalizeUsage(payload, provider) {
   const nested = root.response && typeof root.response === "object" ? root.response : null;
   const usageMeta = root.usageMetadata ?? root.usage_metadata ?? nested?.usageMetadata ?? null;
   const usage = root.usage ?? nested?.usage ?? null;
+  if (isPiUsage(usage)) return fromPiUsage(usage);
   const family = String(provider ?? "").toLowerCase();
   const google = family === "google" || family === "gemini";
 
@@ -58,19 +97,36 @@ export function normalizeUsage(payload, provider) {
     inputTokens = asNumber(meta.promptTokenCount);
     outputTokens = asNumber(meta.candidatesTokenCount);
     thinkingTokens = asNumber(meta.thoughtsTokenCount);
+    const sawGoogle =
+      hasOwn(meta, "promptTokenCount") ||
+      hasOwn(meta, "candidatesTokenCount") ||
+      hasOwn(meta, "cachedContentTokenCount") ||
+      hasOwn(meta, "thoughtsTokenCount");
     if (hasOwn(meta, "cachedContentTokenCount")) {
       cachedTokens = asNumber(meta.cachedContentTokenCount);
       observedCacheField = "cachedContentTokenCount";
-    } else {
-      const foreign = cachedFromOpenAiUsage(usage);
-      if (foreign != null) {
-        cachedTokens = foreign;
-        observedCacheField = "prompt_tokens_details.cached_tokens";
-        inputTokens = inputTokens || asNumber(usage.prompt_tokens);
-        outputTokens = outputTokens || asNumber(usage.completion_tokens);
-      }
-      fieldDrift = true;
     }
+    const foreign = cachedFromOpenAiUsage(usage);
+    const sawOpenAi = Boolean(
+      usage &&
+        (hasOwn(usage, "prompt_tokens") ||
+          hasOwn(usage, "completion_tokens") ||
+          hasOwn(usage, "input_tokens") ||
+          hasOwn(usage, "output_tokens") ||
+          foreign != null)
+    );
+    if (!sawGoogle && sawOpenAi) {
+      inputTokens = asNumber(usage.prompt_tokens ?? usage.input_tokens);
+      outputTokens = asNumber(usage.completion_tokens ?? usage.output_tokens);
+      thinkingTokens = asNumber(
+        usage.completion_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens
+      );
+    }
+    if (cachedTokens == null && foreign != null) {
+      cachedTokens = foreign;
+      observedCacheField = "prompt_tokens_details.cached_tokens";
+    }
+    fieldDrift = !sawGoogle && !sawOpenAi;
   } else {
     const bag = usage && typeof usage === "object" ? usage : {};
     inputTokens = asNumber(bag.prompt_tokens ?? bag.input_tokens);
@@ -79,6 +135,20 @@ export function normalizeUsage(payload, provider) {
       bag.completion_tokens_details?.reasoning_tokens ?? bag.reasoning_tokens
     );
     const cached = cachedFromOpenAiUsage(bag);
+    const sawOpenAi = Boolean(
+      hasOwn(bag, "prompt_tokens") ||
+        hasOwn(bag, "completion_tokens") ||
+        hasOwn(bag, "input_tokens") ||
+        hasOwn(bag, "output_tokens") ||
+        cached != null
+    );
+    const sawGoogle = Boolean(
+      usageMeta &&
+        (hasOwn(usageMeta, "promptTokenCount") ||
+          hasOwn(usageMeta, "candidatesTokenCount") ||
+          hasOwn(usageMeta, "cachedContentTokenCount") ||
+          hasOwn(usageMeta, "thoughtsTokenCount"))
+    );
     if (cached != null) {
       cachedTokens = cached;
       observedCacheField = "prompt_tokens_details.cached_tokens";
@@ -88,10 +158,8 @@ export function normalizeUsage(payload, provider) {
       inputTokens = inputTokens || asNumber(usageMeta.promptTokenCount);
       outputTokens = outputTokens || asNumber(usageMeta.candidatesTokenCount);
       thinkingTokens = thinkingTokens || asNumber(usageMeta.thoughtsTokenCount);
-      fieldDrift = true;
-    } else {
-      fieldDrift = true;
     }
+    fieldDrift = !sawOpenAi && !sawGoogle;
   }
 
   return {
@@ -99,6 +167,7 @@ export function normalizeUsage(payload, provider) {
     output_tokens: outputTokens,
     cached_tokens: cachedTokens,
     thinking_tokens: thinkingTokens,
+    cache_write_tokens: 0,
     field_drift: fieldDrift,
     observed_cache_field: observedCacheField,
     actual_usd: ACTUAL_SPEND_USD,
