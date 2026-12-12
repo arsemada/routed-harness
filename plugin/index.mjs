@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPolicy, resolveKillSwitch } from "../policy/validator.mjs";
 import { createHeuristicEngine } from "./engines/heuristic-engine.mjs";
@@ -241,8 +242,19 @@ export function noteUsage(state, policy, payload) {
   const model = modelById(policy, state.currentModelId);
   if (!model) return null;
   const usage = normalizeUsage(payload, model.provider);
+  const recognized =
+    !usage.field_drift ||
+    usage.input_tokens > 0 ||
+    usage.output_tokens > 0 ||
+    usage.cached_tokens != null ||
+    usage.cache_write_tokens > 0;
+  if (!recognized) return usage;
   const cached = usage.cached_tokens ?? 0;
-  const cost = referenceCostUsd(model, { ...usage, cached_tokens: cached });
+  const cost = referenceCostUsd(
+    model,
+    { ...usage, cached_tokens: cached },
+    { cache_write_tokens: usage.cache_write_tokens ?? 0 }
+  );
   state.inputTokens += usage.input_tokens;
   state.cachedTokens += cached;
   state.outputTokens += usage.output_tokens;
@@ -253,6 +265,34 @@ export function noteUsage(state, policy, payload) {
   state.compacted = false;
   state.cacheAnchorMs = Date.now();
   return usage;
+}
+
+export function sessionStateFile(env = {}) {
+  if (env.ROUTED_HARNESS_STATE_FILE) return env.ROUTED_HARNESS_STATE_FILE;
+  const dir = env.ROUTED_HARNESS_TRACE_DIR || "traces";
+  return path.join(dir, "session-state.json");
+}
+
+export function saveSessionState(file, state) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(state)}\n`);
+}
+
+export function restoreSessionState(state, saved) {
+  if (!saved || typeof saved !== "object") return state;
+  const signals = { ...state.signals, ...(saved.signals && typeof saved.signals === "object" ? saved.signals : {}) };
+  Object.assign(state, saved, { signals });
+  return state;
+}
+
+function loadSessionState(state, env) {
+  const file = sessionStateFile(env);
+  if (!fs.existsSync(file)) return state;
+  try {
+    return restoreSessionState(state, JSON.parse(fs.readFileSync(file, "utf8")));
+  } catch {
+    return state;
+  }
 }
 
 export function buildReceipt(policy, state) {
@@ -352,7 +392,17 @@ export function createExtension(options = {}) {
     });
   const engine = options.engine ?? selectEngine(env);
   const now = options.now ?? Date.now;
-  const state = options.state ?? createSessionState(policy, now());
+  const state = options.state ?? loadSessionState(createSessionState(policy, now()), env);
+  const stateFile = options.stateFile ?? sessionStateFile(env);
+  const persistEnabled = options.persistState ?? options.state == null;
+  const persist = () => {
+    if (!persistEnabled) return;
+    try {
+      saveSessionState(stateFile, state);
+    } catch {
+      // A full disk must not abort the coding agent.
+    }
+  };
 
   return function activate(pi) {
     registerFreeTierProviders(pi, policy);
@@ -445,6 +495,7 @@ export function createExtension(options = {}) {
         actual_usd: 0,
         reference_usd: state.referenceUsd,
       });
+      if (!usage.field_drift) persist();
     });
 
     pi.on("tool_execution_end", async (event) => {
@@ -453,6 +504,7 @@ export function createExtension(options = {}) {
 
     pi.on("turn_end", async () => {
       noteTurnEnd(state);
+      persist();
     });
 
     pi.on("session_compact", async () => {
@@ -487,6 +539,7 @@ export function createExtension(options = {}) {
       const receipt = buildReceipt(policy, state);
       const text = formatReceipt(receipt);
       tracer.write({ event: "receipt", ...receipt, text });
+      persist();
       notify(ctx, text, "info");
       console.log(text);
     });

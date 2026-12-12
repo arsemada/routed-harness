@@ -15,7 +15,9 @@ import {
   noteTurnEnd,
   noteUsage,
   resolvePiModel,
+  restoreSessionState,
   routeTurn,
+  saveSessionState,
 } from "./index.mjs";
 import { enforcePolicy } from "./policy-enforcer.mjs";
 import { compareStayVsSwitch, normalizeUsage, referenceCostUsd } from "./pricing.mjs";
@@ -56,13 +58,13 @@ test("usage normalizer keeps Google and NVIDIA cache fields and flags drift", ()
   assert.equal(google.thinking_tokens, 12);
   assert.equal(google.actual_usd, 0);
 
-  const drifted = normalizeUsage(
+  const openaiOnGoogle = normalizeUsage(
     { usage: { prompt_tokens: 500, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 400 } } },
     "google"
   );
-  assert.equal(drifted.field_drift, true);
-  assert.equal(drifted.cached_tokens, 400);
-  assert.equal(drifted.observed_cache_field, "prompt_tokens_details.cached_tokens");
+  assert.equal(openaiOnGoogle.field_drift, false);
+  assert.equal(openaiOnGoogle.cached_tokens, 400);
+  assert.equal(openaiOnGoogle.observed_cache_field, "prompt_tokens_details.cached_tokens");
 
   const nvidia = normalizeUsage(
     { usage: { prompt_tokens: 800, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 600 } } },
@@ -72,11 +74,88 @@ test("usage normalizer keeps Google and NVIDIA cache fields and flags drift", ()
   assert.equal(nvidia.cached_tokens, 600);
 
   const missing = normalizeUsage({ usage: { prompt_tokens: 800, completion_tokens: 10 } }, "nvidia");
-  assert.equal(missing.field_drift, true);
+  assert.equal(missing.field_drift, false);
   assert.equal(missing.cached_tokens, null);
+  const unknown = normalizeUsage({ usage: { totalTokens: 10, cost: { total: 1 } } }, "google");
+  assert.equal(unknown.field_drift, true);
+  assert.equal(unknown.input_tokens, 0);
   const cost = referenceCostUsd(lightning, { ...missing, cached_tokens: missing.cached_tokens });
   assert.equal(cost.actual_usd, 0);
   assert.ok(Math.abs(cost.reference_usd - (800 * 0.05) / 1e6 - (10 * 0.2) / 1e6) < 1e-12);
+});
+
+test("Pi 1.10.0 usage fields count cache read and write without drift", () => {
+  const usage = normalizeUsage(
+    {
+      usage: {
+        input: 400,
+        output: 25,
+        cacheRead: 100,
+        cacheWrite: 50,
+        reasoning: 5,
+        totalTokens: 580,
+        cost: { total: 0.01 },
+      },
+    },
+    "google"
+  );
+  assert.equal(usage.field_drift, false);
+  assert.equal(usage.observed_cache_field, "cacheRead");
+  assert.equal(usage.input_tokens, 500);
+  assert.equal(usage.cached_tokens, 100);
+  assert.equal(usage.cache_write_tokens, 50);
+  assert.equal(usage.output_tokens, 30);
+  assert.equal(usage.thinking_tokens, 5);
+  assert.equal(usage.actual_usd, 0);
+  const cost = referenceCostUsd(
+    flash,
+    usage,
+    { cache_write_tokens: usage.cache_write_tokens }
+  );
+  const expected =
+    (400 * 0.75) / 1e6 +
+    (100 * 0.75 * 0.1) / 1e6 +
+    (50 * 0.75) / 1e6 +
+    (30 * 3.75) / 1e6;
+  assert.equal(cost.actual_usd, 0);
+  assert.ok(Math.abs(cost.reference_usd - expected) < 1e-12);
+});
+
+test("a clean read-only turn steps down to lightning on the next Pi process", async () => {
+  const first = createSessionState(policy);
+  const usage = noteUsage(first, policy, {
+    usage: { input: 200, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+  });
+  assert.equal(usage.field_drift, false);
+  assert.ok(usage.input_tokens > 0);
+  assert.equal(usage.actual_usd, 0);
+  assert.ok(first.referenceUsd > 0);
+  noteTurnEnd(first);
+  assert.equal(first.signals.readOnly, true);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "routed-state-"));
+  const file = path.join(dir, "session-state.json");
+  saveSessionState(file, first);
+  const second = restoreSessionState(createSessionState(policy), JSON.parse(fs.readFileSync(file, "utf8")));
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  const outcome = await routeTurn({
+    policy,
+    engine: createHeuristicEngine(),
+    state: second,
+    context: { env: {}, files: [], prompt: "Reply with the single word done.", elapsedSec: 1 },
+  });
+  assert.equal(outcome.decision.model_id, lightning.id);
+  assert.equal(outcome.decision.blocked, false);
+  assert.equal(outcome.decision.adjustments.includes("no_switch"), false);
+  applyDecision(second, outcome.decision);
+  const nvidia = noteUsage(second, policy, {
+    usage: { input: 180, output: 4, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+  });
+  assert.equal(nvidia.field_drift, false);
+  assert.ok(nvidia.input_tokens > 0);
+  assert.equal(nvidia.actual_usd, 0);
+  assert.ok(second.referenceUsd > first.referenceUsd);
 });
 
 test("reference cost matches the published cards and actual spend stays 0", () => {
