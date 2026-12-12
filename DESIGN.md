@@ -16,7 +16,7 @@ Pi 1.10.0 lifecycle hooks (plugin/index.mjs)
   ├── before_agent_start (turn 0) & turn_start (inner turns > 0)
   │     ├──► Kill switch check (policy/validator.mjs :: resolveKillSwitch)
   │     ├──► HTTP resilience guardrail (plugin/resilience.mjs :: planProviderGuardrail)
-  │     │        └──► HTTP 413 ──► Fresh sub-task handoff (plugin/subtask.mjs)
+  │     │        └──► HTTP 413 ──► In-memory sub-task spec & session entry (plugin/subtask.mjs)
   │     ├──► Decision engine (ROUTED_HARNESS_ENGINE = heuristic | llm-judge)
   │     │        ├── plugin/engines/heuristic-engine.mjs
   │     │        └── plugin/engines/llm-judge-engine.mjs
@@ -25,10 +25,11 @@ Pi 1.10.0 lifecycle hooks (plugin/index.mjs)
   │              ├── Path floors (payments/**, auth/**, security/**, migrations/**)
   │              ├── Cost ceiling ($2.50 soft cap / $3.50 hard stop)
   │              └── Cache break-even veto (plugin/pricing.mjs :: compareStayVsSwitch)
+  ├── session_compact ──► Resets prefixTokens & cacheAnchorMs; adds droppedThinkingTokens
   ├── message_end & turn_end
   │     ├──► Usage normalization & reference metering (plugin/pricing.mjs)
   │     └──► Immediate intra-turn 429/503 cooldown, failover, & followUp continuation
-  └── agent_end ──► Structured receipt & JSONL trace (plugin/tracer.mjs -> routing.jsonl)
+  └── agent_end ──► Structured receipt (with Config A estimate) & JSONL trace (plugin/tracer.mjs)
 ```
 
 ---
@@ -71,12 +72,31 @@ Actual spend on free-tier Google AI Studio and NVIDIA NIM keys is `$0.00`. Refer
 - Flags `field_drift: true` exclusively when none of the known token fields are present. Empty lifecycle envelopes emit `usage_field_drift` with zero tokens without modifying cumulative totals.
 - Bills uncached input at the input rate, `cacheRead` at `input * cache_read_multiplier`, `cacheWrite` separately, and `output + reasoning` at the output rate.
 
-### 3.4 Intra-Session Routing and Immediate Error Failover (`plugin/resilience.mjs`)
+### 3.4 Switch-Loss Accounting and Next-Call Verification
 
-- **Inner-turn routing (`turn_start`):** Evaluates `routeTurn()` on `turnIndex > 0` and applies `pi.setModel()` whenever the selected model, effort, or hard-stop status changes, enabling genuine multi-provider switches inside a single Harbor task prompt.
+Model switches carry two measurable losses accounted for directly in `plugin/pricing.mjs` and `plugin/index.mjs`:
+
+1. **Prompt-cache write loss (`compareStayVsSwitch`):** When the active prefix is warm (`!compacted && prefixTokens > 0 && elapsedSec < fromModel.cache_ttl_sec`), staying pays `prefixTokens * from.input_rate * from.cache_read_multiplier`, whereas switching pays a cold write of `prefixTokens * to.input_rate * to.cache_write_multiplier` on the destination model. Every `route` event logs `stay_cost_usd`, `switch_cost_usd`, and `penalty_usd` (`switch_cost_usd - stay_cost_usd`). If the warm prefix is reset by `session_compact` or expires beyond `300 s`, the warm-cache penalty drops to `$0`.
+2. **Dropped thinking-token loss (`droppedThinkingTokens`):** Whenever a model changes (`fromModel.id !== toModel.id`) or `session_compact` fires, `applyDecision()` / `session_compact` accumulates `state.thinkingTokens` into `state.droppedThinkingTokens` because reasoning traces from the prior model are not preserved across model boundaries or compaction. Attempt 2 receipts logged `1,234` dropped thinking tokens across 4 switches (`1,187` on `hermes`, `12` on `pyinfra`, `27` on `fusesoc`, `8` on `ytmusicapi`).
+3. **Next-call application testing (verifying the switch takes effect on the very next provider call):**
+   - **Unit tests (`plugin/plugin.test.mjs`):** Mock `pi.setModel()` and `pi.setThinkingLevel()` and assert that `before_agent_start`, `turn_start`, and `handleMidTurnFailover` resolve the target `(provider, api_model)` pair, invoke `pi.setModel()` synchronously *before* returning control to Pi's agent loop, emit `model_applied: true` in the `route` trace, and (on `429`/`503`) queue a `followUp` message via `pi.sendUserMessage()` so the next call runs on the failover provider. Separate cross-process persistence tests confirm `session-state.json` carries clean-turn signals into the next Pi process.
+   - **Live container smoke test (`scripts/smoke-inside.mjs`, `npm run smoke`):** Runs two chained Pi `--print --mode json` turns against the live providers (`--continue`), parses `traces/smoke.jsonl`, locates the second `route` event (`model_applied: true`), and asserts that the **next `usage` event after that `route` row** belongs to the new target provider with `input_tokens > 0`, `actual_usd === 0`, and `reference_usd > 0`.
+
+### 3.5 Context Integrity: Implemented Behavior vs. Intended Isolation
+
+To avoid overstating isolation guarantees, the table below separates what is **currently implemented in code** from the **intended full process/session isolation**:
+
+| Mechanism | Currently Implemented Behavior (`plugin/index.mjs`, `plugin/subtask.mjs`) | Intended Full Isolation (Open Gap — `KNOWN_GAPS.md`) |
+| --- | --- | --- |
+| **In-session model switch (`before_agent_start` / `turn_start`)** | Calls `pi.setModel()` and `pi.setThinkingLevel()` inside the active Pi session; full parent conversation history (`messages`) stays in-session and is replayed to the next provider. | Keep in-session replay for same-provider switches; trigger a sanitized handoff boundary whenever switching across incompatible tool-signature families (e.g., `openai-completions` -> Gemini thinking). |
+| **Compaction (`session_compact`)** | Resets `state.prefixTokens = 0`, adds `state.thinkingTokens` into `state.droppedThinkingTokens`, resets `state.thinkingTokens = 0` and `state.cacheAnchorMs = now()`, and writes a `cache_reset` event to `routing.jsonl`. **Does not trigger `spawnFreshSubtask()` or start a new Pi session.** | Optionally pair post-compaction handoffs with clean context boundaries when switching providers immediately after compaction. |
+| **HTTP `413` fresh sub-task (`plugin/subtask.mjs`)** | On `httpStatus === 413`, `spawnFreshSubtask()` builds an in-memory task object (`{ spec, messages: [], kill_switch, model_id, effort }`), records a `"routed-harness-subtask"` session entry via `pi.appendEntry()`, writes a `fresh_subtask` trace event, and displays a UI warning. **Does not launch a separate child Pi process or replace the active session's message array.** | Spawn an isolated child Pi process (or rewrite `event.messages` via Pi `1.10.0`'s `context` hook) initialized strictly from `spec` with `messages: []` so the parent transcript is never resent on `413` or cross-provider replay. |
+
+### 3.6 Intra-Session Routing and Immediate Error Failover (`plugin/resilience.mjs`)
+
+- **Inner-turn routing (`turn_start`):** Evaluates `routeTurn()` on `turnIndex > 0` and applies `pi.setModel()` whenever the selected model, effort, or hard-stop status changes, enabling live multi-provider switches inside a single Harbor task prompt.
 - **Immediate `429` / `503` failover (`handleMidTurnFailover`):** Invoked from `message_end` and `turn_end` (deduplicated per failed message). Parses HTTP status from `after_provider_response` or `message.errorMessage`, applies a 24-hour cooldown for daily `20 RPD` exhaustion (`2 min` for transient `429`, `60 s` for `503`), switches immediately to `nvidia/nemotron-3.5-lightning-30b-a3b`, logs `provider_failover` + `route`, and queues a `followUp` continuation via `pi.sendUserMessage()` (capped at 3 per session).
-- **Compaction and sub-tasks:** `session_compact` resets the tracked prompt prefix and records `droppedThinkingTokens`. HTTP `413` routes to `plugin/subtask.mjs` to emit a clean parent-free sub-task specification.
-- **Cross-process state and operator controls:** Persists session signals and `cooldownUntil` to `ROUTED_HARNESS_STATE_FILE`. `/route` explains the last decision; `/route on` and `/route off` toggle the live kill switch. `agent_end` writes and prints the end-of-task receipt.
+- **Cross-process state and operator controls:** Persists session signals and `cooldownUntil` to `ROUTED_HARNESS_STATE_FILE`. `/route` explains the last decision; `/route on` and `/route off` toggle the live kill switch. `agent_end` writes and prints the end-of-task receipt (explicitly labeling the Configuration A counterfactual figure as an estimate).
 
 ---
 
@@ -89,9 +109,9 @@ Actual spend on free-tier Google AI Studio and NVIDIA NIM keys is `$0.00`. Refer
 
 ---
 
-## 5. Recommended Architectural Evolution: Cross-Provider Handoff Boundary
+## 5. Planned Architectural Evolution: Cross-Provider Handoff Boundary
 
-Attempt 2 proved that live mid-session switching from an OpenAI-compatible provider (`nvidia`) to Gemini thinking (`google/gemini-3.8-flash`) triggers `HTTP 400 INVALID_ARGUMENT` because replayed NVIDIA `toolCall` turns lack Gemini's cryptographic `thought_signature`. Two clean architectural remedies follow directly from the existing design:
+Attempt 2 proved that live mid-session switching from an OpenAI-compatible provider (`nvidia`) to Gemini thinking (`google/gemini-3.8-flash`) triggers `HTTP 400 INVALID_ARGUMENT` because replayed NVIDIA `toolCall` turns lack Gemini's cryptographic `thought_signature`. Two concrete architectural remedies follow directly from the existing design:
 
-1. **Cross-provider fresh sub-task handoff:** Treat any switch across incompatible tool-signature families (`openai-completions` -> `google-generative-ai` with thinking enabled) as a context-boundary handoff using `plugin/subtask.mjs` (the same clean-context mechanism already implemented for HTTP `413`), summarizing prior tool findings into a fresh prompt with zero unsigned `functionCall` parts.
-2. **HTTP `400` signature-mismatch recovery:** Extend `extractErrorStatus()` and `handleMidTurnFailover()` in `plugin/resilience.mjs` and `plugin/index.mjs` to catch `HTTP 400` `thought_signature` rejections, mark incompatible cross-provider replay for the current session, and automatically fall back to same-provider reasoning without terminating the agent loop.
+1. **Real session-isolated cross-provider handoff:** Upgrade `plugin/subtask.mjs` (or wire Pi `1.10.0`'s `context` hook) so cross-provider transitions across incompatible tool-signature families (`openai-completions` -> `google-generative-ai` thinking) actually launch a clean child session or rewrite `event.messages` into a compact text summary containing zero unsigned `functionCall` parts.
+2. **HTTP `400` signature-mismatch recovery:** Extend `extractErrorStatus()` and `handleMidTurnFailover()` in `plugin/resilience.mjs` and `plugin/index.mjs` to catch `HTTP 400` `thought_signature` rejections, mark incompatible cross-provider replay for the active session, and automatically fall back to same-provider reasoning without terminating the agent loop.

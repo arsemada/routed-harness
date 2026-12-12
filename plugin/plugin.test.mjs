@@ -403,8 +403,8 @@ test("receipt compares $0 actual spend with Configuration A reference spend", ()
   assert.ok(Math.abs(receipt.configurationAUsd - 0.00225) < 1e-12);
   const text = formatReceipt(receipt);
   assert.match(text, /Actual spend: \$0\.00000000/);
-  assert.match(text, /Configuration A \(google\/gemini-4-hydrogen\)/);
-  assert.match(text, /Reference savings vs Configuration A: \$0\.00000000/);
+  assert.match(text, /Configuration A reference estimate \(google\/gemini-4-hydrogen\)/);
+  assert.match(text, /Estimated reference savings vs Configuration A: \$0\.00000000/);
 
   const switched = createSessionState(policy);
   switched.currentModelId = hydrogen.id;

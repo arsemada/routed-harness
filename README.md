@@ -39,11 +39,11 @@ Actual spend across all free-tier calls is **`$0.00`**. Published list cards ser
 
 All three configurations ran on the same 5 locked `swe-rebench/swe-rebench-leaderboard` tasks (`HELDOUT.md`, `sha256:ebe7444e...910dca`):
 
-| Configuration | Pass Rate | Executed Trials | Input Tokens (Cache Hit %) | Output / Reasoning | Reference Spend | Counterfactual Savings vs. A | Actual Spend |
-| --- | :---: | :---: | ---: | ---: | ---: | ---: | ---: |
-| **A** (`google/gemini-4-hydrogen` pinned) | `0 / 5` | `5 / 5` | `114,338` (`3.9%`) | `1,811` / `1,113` | `$0.187121` | `$0.000000` (`0.0%`) | `$0.00` |
-| **B** (`nvidia/nemotron-3.5-lightning-30b-a3b` pinned) | **`1 / 5`** | `4 / 5` | `14,927,060` (`96.2%`) | `94,416` / `43,863` | `$0.199460` | `$2.759933` (`93.3%`) | `$0.00` |
-| **Best** (routed plugin — Attempt 2) | `0 / 5` | `4 / 5` | `1,478,035` (`89.5%`) | `23,230` / `18,437` | **`$0.029351`** | **`$0.616195` (`95.5%`)** | `$0.00` |
+| Configuration | Pass Rate (`n = 5`) | Executed Trials | Median Call Latency | Input Tokens (Cache Hit %) | Reference Spend | Cost / Passed Task | Est. Savings vs. A | Actual Spend |
+| --- | :---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **A** (`google/gemini-4-hydrogen` pinned) | `0 / 5` | `5 / 5` | `7,643 ms` | `114,338` (`3.9%`) | `$0.187121` | `N/A (0 passes)` | `$0.000000` (`0.0%`) | `$0.00` |
+| **B** (`nvidia/nemotron-3.5-lightning-30b-a3b` pinned) | **`1 / 5`** | `4 / 5` | **`2,938 ms`** | `14,927,060` (`96.2%`) | `$0.199460` | **`$0.199460`** (`$0.015170` passed-only) | `$2.759933` (`93.3%`) | `$0.00` |
+| **Best** (routed plugin — Attempt 2) | `0 / 5` | `4 / 5` | `4,451 ms` | `1,478,035` (`89.5%`) | **`$0.029351`** | `N/A (0 passes)` | **`$0.616195` (`95.5%`)** | `$0.00` |
 
 ### Key Takeaways from the Held-Out Runs
 - **Hardened Harbor setup & lowest reference spend:** Replacing Harbor's fragile `nvm` git-clone setup with direct HTTP/1.1 Node `22.19.0` tarball downloads in `RoutedPi.install()` raised Best container execution from `1 / 5` (Attempt 1) to **`4 / 5`** (Attempt 2), achieved **`89.5%`** prompt-cache hit rate with `0` HTTP `429` quota errors, and produced **`95.5%`** counterfactual reference savings vs. Configuration A.

@@ -64,7 +64,29 @@ function emptyTotals() {
     turns: 0,
     mix: Object.fromEntries(MODEL_IDS.map((id) => [id, 0])),
     referenceUsd: 0,
+    uncachedInputUsd: 0,
+    cachedReadUsd: 0,
+    cacheWriteUsd: 0,
+    outputUsd: 0,
     configurationAUsd: 0,
+  };
+}
+
+function cacheSplitCost(model, tokens, writeTokens) {
+  if (!model) {
+    return { uncachedInputUsd: 0, cachedReadUsd: 0, cacheWriteUsd: 0, outputUsd: 0 };
+  }
+  const inputRate = model.input_per_mtok_usd / 1_000_000;
+  const outputRate = model.output_per_mtok_usd / 1_000_000;
+  const cached = Math.max(0, tokens.cached_tokens ?? 0);
+  const input = Math.max(num(tokens.input_tokens), cached);
+  const uncached = input - cached;
+  const write = Math.max(0, writeTokens ?? 0);
+  return {
+    uncachedInputUsd: uncached * inputRate,
+    cachedReadUsd: cached * inputRate * model.cache_read_multiplier,
+    cacheWriteUsd: write * inputRate * model.cache_write_multiplier,
+    outputUsd: num(tokens.output_tokens) * outputRate,
   };
 }
 
@@ -79,6 +101,7 @@ function addTurn(totals, turn, policy) {
   const priced = model
     ? referenceCostUsd(model, tokens, { cache_write_tokens: turn.write })
     : { reference_usd: 0 };
+  const split = cacheSplitCost(model, tokens, turn.write);
   const counterfactual = hydrogen
     ? referenceCostUsd(hydrogen, tokens, { cache_write_tokens: turn.write })
     : { reference_usd: 0 };
@@ -88,6 +111,10 @@ function addTurn(totals, turn, policy) {
   totals.reasoning += turn.reasoning;
   totals.cacheWrite += turn.write;
   totals.referenceUsd += priced.reference_usd;
+  totals.uncachedInputUsd += split.uncachedInputUsd;
+  totals.cachedReadUsd += split.cachedReadUsd;
+  totals.cacheWriteUsd += split.cacheWriteUsd;
+  totals.outputUsd += split.outputUsd;
   totals.configurationAUsd += counterfactual.reference_usd;
   totals.turns += 1;
   if (MODEL_IDS.includes(turn.model)) totals.mix[turn.model] += 1;
@@ -289,6 +316,62 @@ function collectTurns(trialDir, result, fallback) {
   return turnsFromAgentResult(result, fallback);
 }
 
+function durationSec(startIso, endIso) {
+  if (!startIso || !endIso) return null;
+  const start = Date.parse(startIso);
+  const end = Date.parse(endIso);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  return (end - start) / 1000;
+}
+
+function median(values) {
+  if (!Array.isArray(values) || values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function collectCallLatenciesMs(trialDir) {
+  const files = walk(trialDir);
+  const sessionFiles = files.filter(
+    (file) => file.endsWith(".jsonl") && file.split(path.sep).includes("sessions")
+  );
+  const latencies = [];
+  for (const file of sessionFiles) {
+    for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean)) {
+      try {
+        const row = JSON.parse(line);
+        if (
+          row?.type === "message" &&
+          row.message?.role === "assistant" &&
+          row.timestamp &&
+          typeof row.message.timestamp === "number"
+        ) {
+          const dt = Date.parse(row.timestamp) - row.message.timestamp;
+          if (Number.isFinite(dt) && dt >= 0) latencies.push(dt);
+        }
+      } catch {
+        // Ignore malformed JSONL rows.
+      }
+    }
+  }
+  if (latencies.length > 0) return latencies;
+
+  const trajectoryFile = files.find((file) => path.basename(file) === "trajectory.json");
+  if (trajectoryFile) {
+    const trajectory = readJson(trajectoryFile);
+    const steps = (Array.isArray(trajectory?.steps) ? trajectory.steps : []).filter(
+      (step) => step?.timestamp
+    );
+    for (let i = 1; i < steps.length; i += 1) {
+      if (steps[i].source !== "agent") continue;
+      const dt = Date.parse(steps[i].timestamp) - Date.parse(steps[i - 1].timestamp);
+      if (Number.isFinite(dt) && dt >= 0) latencies.push(dt);
+    }
+  }
+  return latencies;
+}
+
 function finalize(totals) {
   const savings = totals.configurationAUsd - totals.referenceUsd;
   const percent = totals.configurationAUsd > 0 ? (savings / totals.configurationAUsd) * 100 : 0;
@@ -307,6 +390,10 @@ function finalize(totals) {
     mix,
     actualUsd: 0,
     referenceUsd: totals.referenceUsd,
+    uncachedInputUsd: totals.uncachedInputUsd,
+    cachedReadUsd: totals.cachedReadUsd,
+    cacheWriteUsd: totals.cacheWriteUsd,
+    outputUsd: totals.outputUsd,
     configurationAUsd: totals.configurationAUsd,
     savingsUsd: savings,
     savingsPercent: percent,
@@ -319,6 +406,10 @@ function blankTask(taskId) {
     present: false,
     passed: false,
     reward: null,
+    wallClockSec: null,
+    agentWallClockSec: null,
+    callLatenciesMs: [],
+    medianCallLatencyMs: null,
     ...finalize(emptyTotals()),
   };
 }
@@ -342,6 +433,7 @@ export function summarizeRuns({ runsDir, heldout, policy }) {
       const chosen = matches[0];
       const reward = rewardOf(chosen.result);
       const turns = collectTurns(chosen.trialDir, chosen.result, PINNED_MODEL[name]);
+      const callLatenciesMs = collectCallLatenciesMs(chosen.trialDir);
       const totals = emptyTotals();
       for (const turn of turns) addTurn(totals, turn, policy);
       totals.switches = countSwitches(turns);
@@ -351,13 +443,36 @@ export function summarizeRuns({ runsDir, heldout, policy }) {
         passed: passedReward(reward),
         reward,
         trial: path.basename(chosen.trialDir),
+        wallClockSec: durationSec(chosen.result?.started_at, chosen.result?.finished_at),
+        agentWallClockSec: durationSec(
+          chosen.result?.agent_execution?.started_at,
+          chosen.result?.agent_execution?.finished_at
+        ),
+        callLatenciesMs,
+        medianCallLatencyMs: median(callLatenciesMs),
         ...finalize(totals),
       };
     });
     const rolled = emptyTotals();
+    const passedTotals = emptyTotals();
+    const allLatenciesMs = [];
     let passed = 0;
+    let totalWallClockSec = 0;
+    let hasWallClock = false;
     for (const task of tasks) {
-      if (task.passed) passed += 1;
+      if (task.passed) {
+        passed += 1;
+        passedTotals.referenceUsd += task.referenceUsd;
+        passedTotals.uncachedInputUsd += task.uncachedInputUsd;
+        passedTotals.cachedReadUsd += task.cachedReadUsd;
+        passedTotals.cacheWriteUsd += task.cacheWriteUsd;
+        passedTotals.outputUsd += task.outputUsd;
+      }
+      if (task.wallClockSec != null) {
+        totalWallClockSec += task.wallClockSec;
+        hasWallClock = true;
+      }
+      allLatenciesMs.push(...task.callLatenciesMs);
       rolled.input += task.input;
       rolled.cached += task.cached;
       rolled.output += task.output;
@@ -366,15 +481,37 @@ export function summarizeRuns({ runsDir, heldout, policy }) {
       rolled.switches += task.switches;
       rolled.turns += task.turns;
       rolled.referenceUsd += task.referenceUsd;
+      rolled.uncachedInputUsd += task.uncachedInputUsd;
+      rolled.cachedReadUsd += task.cachedReadUsd;
+      rolled.cacheWriteUsd += task.cacheWriteUsd;
+      rolled.outputUsd += task.outputUsd;
       rolled.configurationAUsd += task.configurationAUsd;
       for (const id of MODEL_IDS) rolled.mix[id] += task.mix[id] * task.turns / 100;
     }
+    const costPerPassedTask =
+      passed > 0
+        ? {
+            totalUsd: rolled.referenceUsd / passed,
+            uncachedInputUsd: rolled.uncachedInputUsd / passed,
+            cachedReadUsd: rolled.cachedReadUsd / passed,
+            cacheWriteUsd: rolled.cacheWriteUsd / passed,
+            outputUsd: rolled.outputUsd / passed,
+            passedOnlyTotalUsd: passedTotals.referenceUsd / passed,
+            passedOnlyUncachedInputUsd: passedTotals.uncachedInputUsd / passed,
+            passedOnlyCachedReadUsd: passedTotals.cachedReadUsd / passed,
+            passedOnlyCacheWriteUsd: passedTotals.cacheWriteUsd / passed,
+            passedOnlyOutputUsd: passedTotals.outputUsd / passed,
+          }
+        : null;
     configs[name] = {
       name,
       pinnedModel: PINNED_MODEL[name],
       passed,
       total: heldout.tasks.length,
       passRate: `${passed} / ${heldout.tasks.length}`,
+      totalWallClockSec: hasWallClock ? totalWallClockSec : null,
+      medianCallLatencyMs: median(allLatenciesMs),
+      costPerPassedTask,
       tasks,
       ...finalize(rolled),
     };
@@ -391,6 +528,14 @@ function pct(value) {
   return `${value.toFixed(1)}%`;
 }
 
+function secText(value) {
+  return typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(1)}s` : "n/a";
+}
+
+function msText(value) {
+  return typeof value === "number" && Number.isFinite(value) ? `${Math.round(value)}ms` : "n/a";
+}
+
 function mixText(mix) {
   return MODEL_IDS.map((id) => `${id.split("/")[1]} ${pct(mix[id])}`).join(", ");
 }
@@ -400,7 +545,7 @@ export function formatReport(summary) {
   lines.push(`Dataset: ${summary.dataset ?? "(unset)"}`);
   lines.push(`Tasks: ${summary.tasks.length}`);
   lines.push("Actual spend is $0.00 on every free-tier run.");
-  lines.push("Reference spend uses policy/routing-policy.json list prices. Reasoning tokens are billed as output. Reference savings vs Configuration A prices the same tokens on google/gemini-4-hydrogen.");
+  lines.push("Reference spend uses policy/routing-policy.json list prices. Reasoning tokens are billed as output. Reference savings vs Configuration A estimates pricing the same tokens on google/gemini-4-hydrogen.");
   lines.push("");
   for (const name of CONFIGS) {
     const config = summary.configs[name];
@@ -411,16 +556,31 @@ export function formatReport(summary) {
     );
     lines.push(`Model switches: ${config.switches}`);
     lines.push(`Model mix: ${mixText(config.mix)}`);
+    lines.push(`Wall-clock time (sum of trials): ${secText(config.totalWallClockSec)}`);
+    lines.push(`Median call latency: ${msText(config.medianCallLatencyMs)}`);
     lines.push(`Actual spend: $0.00`);
-    lines.push(`Reference spend: ${money(config.referenceUsd)}`);
     lines.push(
-      `Reference savings vs Configuration A: ${money(config.savingsUsd)} (${pct(config.savingsPercent)})`
+      `Reference spend: ${money(config.referenceUsd)} (uncached input ${money(config.uncachedInputUsd)}, cached read ${money(config.cachedReadUsd)}, cache write ${money(config.cacheWriteUsd)}, output ${money(config.outputUsd)})`
+    );
+    if (config.costPerPassedTask) {
+      const c = config.costPerPassedTask;
+      lines.push(
+        `Cache-split cost per passed task (all-trials / passed): ${money(c.totalUsd)} (uncached ${money(c.uncachedInputUsd)}, cached ${money(c.cachedReadUsd)}, write ${money(c.cacheWriteUsd)}, output ${money(c.outputUsd)})`
+      );
+      lines.push(
+        `Cache-split cost per passed task (passed-only): ${money(c.passedOnlyTotalUsd)} (uncached ${money(c.passedOnlyUncachedInputUsd)}, cached ${money(c.passedOnlyCachedReadUsd)}, write ${money(c.passedOnlyCacheWriteUsd)}, output ${money(c.passedOnlyOutputUsd)})`
+      );
+    } else {
+      lines.push(`Cache-split cost per passed task: N/A (0 passes)`);
+    }
+    lines.push(
+      `Estimated reference savings vs Configuration A: ${money(config.savingsUsd)} (${pct(config.savingsPercent)})`
     );
     lines.push("");
     for (const task of config.tasks) {
       const status = task.present ? (task.passed ? "pass" : "fail") : "missing";
       lines.push(
-        `- ${task.taskId}: ${status} | in ${task.input} cached ${task.cached} out ${task.output} reasoning ${task.reasoning} | switches ${task.switches} | ${mixText(task.mix)} | actual $0.00 | reference ${money(task.referenceUsd)} | savings ${money(task.savingsUsd)} (${pct(task.savingsPercent)})`
+        `- ${task.taskId}: ${status} | wall ${secText(task.wallClockSec)} (agent ${secText(task.agentWallClockSec)}) | median call ${msText(task.medianCallLatencyMs)} | in ${task.input} cached ${task.cached} out ${task.output} reasoning ${task.reasoning} | switches ${task.switches} | ${mixText(task.mix)} | actual $0.00 | reference ${money(task.referenceUsd)} (uncached ${money(task.uncachedInputUsd)}, cached ${money(task.cachedReadUsd)}, out ${money(task.outputUsd)}) | est. savings ${money(task.savingsUsd)} (${pct(task.savingsPercent)})`
       );
     }
     lines.push("");

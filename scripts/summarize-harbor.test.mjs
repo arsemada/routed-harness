@@ -41,8 +41,30 @@ test("summary prices trajectory and routed traces against the list cards", () =>
   const task = heldout.tasks[0];
   writeJson(path.join(root, "A", `${task}__1`, "result.json"), {
     task_name: task,
+    started_at: "2026-12-12T10:00:00.000Z",
+    finished_at: "2026-12-12T10:01:30.000Z",
+    agent_execution: {
+      started_at: "2026-12-12T10:00:10.000Z",
+      finished_at: "2026-12-12T10:00:40.000Z",
+    },
     verifier_result: { rewards: { reward: 1 } },
   });
+  fs.mkdirSync(path.join(root, "A", `${task}__1`, "agent", "pi", "sessions"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "A", `${task}__1`, "agent", "pi", "sessions", "s1.jsonl"),
+    [
+      JSON.stringify({
+        type: "message",
+        timestamp: "2026-12-12T10:00:12.500Z",
+        message: { role: "assistant", timestamp: Date.parse("2026-12-12T10:00:10.000Z") },
+      }),
+      JSON.stringify({
+        type: "message",
+        timestamp: "2026-12-12T10:00:21.500Z",
+        message: { role: "assistant", timestamp: Date.parse("2026-12-12T10:00:20.000Z") },
+      }),
+    ].join("\n")
+  );
   writeJson(path.join(root, "A", `${task}__1`, "agent", "trajectory.json"), {
     agent: { model_name: "google/gemini-4-hydrogen" },
     steps: [
@@ -147,8 +169,20 @@ test("summary prices trajectory and routed traces against the list cards", () =>
   assert.ok(Math.abs(best.referenceUsd - (flashTurn.reference_usd + lightningTurn.reference_usd)) < 1e-12);
   assert.equal(best.actualUsd, 0);
 
+  assert.equal(a.tasks[0].wallClockSec, 90);
+  assert.equal(a.tasks[0].agentWallClockSec, 30);
+  assert.equal(a.tasks[0].medianCallLatencyMs, 2000);
+  assert.equal(a.medianCallLatencyMs, 2000);
+  assert.ok(a.costPerPassedTask != null);
+  assert.ok(Math.abs(a.costPerPassedTask.totalUsd - aCost.reference_usd) < 1e-12);
+  assert.equal(b.costPerPassedTask, null);
+
   const report = formatReport(summary);
   assert.match(report, /Pass rate: 1 \/ 5/);
+  assert.match(report, /Wall-clock time \(sum of trials\): 90\.0s/);
+  assert.match(report, /Median call latency: 2000ms/);
+  assert.match(report, /Cache-split cost per passed task \(all-trials \/ passed\):/);
+  assert.match(report, /Cache-split cost per passed task: N\/A \(0 passes\)/);
   assert.match(report, /Actual spend: \$0\.00/);
   assert.match(report, /nesquena__hermes-webui-330_interface: pass/);
   fs.rmSync(root, { recursive: true, force: true });
