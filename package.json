@@ -10,6 +10,8 @@
   "scripts": {
     "validate:policy": "node policy/validator.mjs policy/routing-policy.json",
     "test:policy": "node --test policy/validator.test.mjs",
-    "test": "node --test policy/validator.test.mjs"
+    "test:plugin": "node --test plugin/plugin.test.mjs",
+    "test": "node --test policy/validator.test.mjs plugin/plugin.test.mjs",
+    "smoke": "node scripts/smoke-test.mjs"
   }
 }
