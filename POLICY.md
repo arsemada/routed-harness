@@ -40,7 +40,7 @@ The pool spans **2 providers** (`google` and `nvidia`) on free-tier routes. Actu
 | **2** | `google/gemini-3.8-flash` | `google` | Standard | `$0.75` | `$3.75` | `0.10×` (`$0.075`) | `1.00×` | `300 s` | `2,200 ms` | Yes |
 | **1** | `nvidia/nemotron-3.5-lightning-30b-a3b` | `nvidia` | Economy | `$0.05` | `$0.20` | `0.20×` (`$0.010`) | `1.00×` | `300 s` | `1,200 ms` | No |
 
-- **Defaults (`defaults`):** `google/gemini-3.8-flash` at `medium` effort.
+- **Defaults (`defaults`):** `nvidia/nemotron-3.5-lightning-30b-a3b` at `low` effort (preserves scarce Google `20 RPD` free-tier quota during initial exploration).
 - **Allowed reasoning efforts (`allowed_efforts`):** `low`, `medium`, `high`.
 - **Pricing sources:** Google AI Studio list pricing for Gemini 4 Hydrogen and Gemini 3.8 Flash; NVIDIA model card pricing mirrored by Fireworks for Nemotron 3.5 Lightning.
 - **Configuration A receipt baseline:** End-of-task receipts price the identical token stream on `google/gemini-4-hydrogen` to report counterfactual reference savings.
@@ -97,7 +97,7 @@ Voluntary switches are blocked whenever any of the following conditions holds:
 - **`max_immediate_switch_penalty_usd` (`$0.02`):** Immediate next-call cache-write cost exceeds warm-cache stay cost by more than `$0.02`.
 - **`max_payback_calls` (`3`):** Recovering the immediate switch penalty would require more than three subsequent calls.
 
-Mandatory floor upgrades and latency replacements bypass the voluntary `no_switch` veto. Cold-cache windows (idle gap exceeding `cache_ttl_sec`, post-compaction resets, or fresh sub-tasks) carry zero warm-cache penalty.
+Mandatory path-floor upgrades, latency replacements, struggle step-ups (`model.tier > current.tier`), and emergency provider failovers (`provider_cooldown` / `429` / `503`) bypass the voluntary cost-payback veto. Cold-cache windows (idle gap exceeding `cache_ttl_sec`, post-compaction resets, or fresh sub-tasks) carry zero warm-cache penalty.
 
 ---
 

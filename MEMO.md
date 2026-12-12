@@ -1,31 +1,40 @@
-# Engineering Memo: Free-Tier Model Routing on Held-Out `SWE-rebench`
+# Engineering Memo: Free-Tier Multi-Provider Routing on Held-Out `SWE-rebench`
 
 - **To:** Engineering and Evaluation Review
 - **Date:** December 12, 2026
-- **Subject:** Empirical Findings from Configurations A, B, and Best (`copperline-routed-harness-free-tier@1.0.0`)
+- **Subject:** Final Empirical Findings from Configurations A, B, and Best (`copperline-routed-harness-free-tier@1.0.0`)
 
 ---
 
-## 1. Executive Summary
+## 1. Executive Takeaway
 
-Evaluating `@earendil-works/pi-coding-agent` (`1.10.0`) across five locked, held-out `SWE-rebench` leaderboard tasks at `$0.00` actual spend established a clear operational finding: **under strict free-tier daily quotas, sustained request throughput and prompt-cache reuse dominate single-turn model capability for multi-turn software repair.**
+Across five locked, held-out `SWE-rebench` leaderboard tasks executed at `$0.00` actual spend on free-tier Google AI Studio (`20` requests/day) and NVIDIA NIM endpoints, our two-iteration evaluation established two structural realities for multi-provider agentic routing:
 
-- **Configuration B (`nvidia/nemotron-3.5-lightning-30b-a3b` pinned):** Achieved **`1 / 5`** overall pass rate (`1 / 4` non-infra trials, solving `olofk__fusesoc-776_interface` with reward `1.0`). Sustained multi-turn loops processed `14,927,060` input tokens with a `96.2%` cache hit rate at `$0.199460` reference spend — `$2.759933` (`93.3%`) below pricing the identical token stream on `google/gemini-4-hydrogen`.
-- **Configuration A (`google/gemini-4-hydrogen` pinned):** Scored **`0 / 5`** in `52m 51s` (`$0.187121` reference spend across `114,338` input tokens). Every trial's `pi.txt` recorded Google's `20` requests-per-day free-tier cap (`generate_content_free_tier_requests`, retry ~21 hours), starving multi-turn verification.
-- **Configuration Best (`RoutedPi` plugin, default `google/gemini-3.8-flash`):** Scored **`0 / 5`** in `30m 08s`. Two tasks failed during Harbor's in-container Pi installation (`copier` exited `1`; `fusesoc` timed out at `360 s`). On `pyinfra-1679`, the plugin loaded cleanly, ran 22 turns on Flash (`88.8%` cache hit on the final call, `0` dropped thinking tokens), and recorded `$0.069478` reference spend — `$0.059381` (`46.1%`) below pricing those tokens on Hydrogen — before exhausting Flash's `20` requests-per-day cap at `12:14:06Z`. Subsequent tasks (`ytmusicapi`, `hermes`) hit HTTP `429` on turn 1.
-
----
-
-## 2. Key Architectural Lessons
-
-1. **Request Throughput Outweighs Peak Tier Under Free-Tier Quotas:** A Tier 1 `30B` MoE model (`nemotron-3.5-lightning-30b-a3b`) solved a real multi-file repository task (`fusesoc-776`) by sustaining dozens of tool iterations with `96.2%` cached prefix reuse, while Tier 2 and Tier 3 Google endpoints hit `20 RPD` daily limits before completing patch verification.
-2. **Cache-Aware Metering Works Inside Containers; Failover Must Fire Mid-Loop:** On `pyinfra-1679`, `routing.jsonl` confirmed accurate Pi `1.10.0` `cacheRead` metering, zero dropped thinking tokens, and live end-of-task receipts. However, `plugin/resilience.mjs` plans `429`/`503` failover for the next `before_agent_start`, and Pi terminated the process on `stopReason: "error"` before that hook ran. Mid-loop error failover is required to shift live sessions onto NVIDIA NIM.
-3. **Free-Tier Routing Must Budget Daily Requests (`RPD`) as a First-Class Constraint:** Tracking only the `$2.50` per-task reference USD ceiling overlooks the `20 RPD` hard ceiling on Google AI Studio. Production free-tier routing should default high-turn exploration to high-throughput NVIDIA NIM and spend scarce daily Google calls selectively.
-4. **Calibrated Failure Predictions Held Up:** Scoring the five admitted scenarios in frozen `PREDICTIONS.md` against `FAILURES.md` yields a primary Brier score of **`0.1540`** (correctly anticipating both `usage-field-drift` and `capacity_shortage`).
+1. **Under strict free-tier daily quotas, high-throughput economy endpoints must anchor initial exploration.** Pinning `google/gemini-4-hydrogen` (Configuration A) scored `0 / 5` (`$0.187121` reference spend) after hitting Google's `20 RPD` cap. Pinning `nvidia/nemotron-3.5-lightning-30b-a3b` (Configuration B) delivered the sole held-out pass (**`1 / 5`**, solving `olofk__fusesoc-776_interface` with reward `1.0`) by sustaining `14.9M` input tokens at a `96.2%` prompt-cache hit rate (`$0.199460` reference spend, `93.3%` counterfactual savings vs. Configuration A).
+2. **Live cross-provider switching requires a protocol handoff boundary, because OpenAI-compatible tool histories are rejected by Gemini thinking models.** After hardening `RoutedPi.install()` and shifting Configuration Best's default entry to NVIDIA NIM (Attempt 2), container execution jumped from `1 / 5` to **`4 / 5`**, reference spend dropped to **`$0.029351`** (`$0.616195` / **`95.5%`** counterfactual savings vs. Configuration A — the lowest reference spend of all configurations), prompt-cache hit rate reached **`89.5%`**, and the router executed **4 live cross-provider escalations** (`nvidia/nemotron-3.5-lightning-30b-a3b` -> `google/gemini-3.8-flash` on `"consecutive failures"`). Every post-switch Google request then failed with `HTTP 400 INVALID_ARGUMENT` because replayed NVIDIA `toolCall` messages lack Gemini's cryptographic `thought_signature`, leaving Configuration Best at `0 / 5` (`0` completed-response transitions in `summarize-harbor.mjs`).
 
 ---
 
-## 3. Reproducibility and Artifacts
+## 2. Final Scorecard Summary
+
+| Configuration | Pass Rate | Executed Tasks | Input Tokens (Cache Hit %) | Reference Spend | Counterfactual Savings vs. A | Actual Spend |
+| --- | :---: | :---: | ---: | ---: | ---: | ---: |
+| **A** (`gemini-4-hydrogen` pinned) | `0 / 5` | `5 / 5` | `114,338` (`3.9%`) | `$0.187121` | `$0.000000` (`0.0%`) | `$0.00` |
+| **B** (`nemotron-3.5-lightning-30b-a3b` pinned) | **`1 / 5`** | `4 / 5` | `14,927,060` (`96.2%`) | `$0.199460` | `$2.759933` (`93.3%`) | `$0.00` |
+| **Best** (Routed Plugin — Attempt 2) | `0 / 5` | `4 / 5` | `1,478,035` (`89.5%`) | **`$0.029351`** | **`$0.616195` (`95.5%`)** | `$0.00` |
+
+---
+
+## 3. Key Architectural Lessons
+
+1. **Cross-Provider Switching Must Compact or Handoff Tool Contexts:** Model routing across heterogeneous APIs (`openai-completions` -> `google-generative-ai` with thinking) cannot replay raw tool-call transcripts in-place when the destination provider mandates cryptographic signatures (`thought_signature`). Escalations across signature-incompatible providers should reuse our existing parent-free sub-task handoff (`plugin/subtask.mjs`) and recover from `HTTP 400` signature rejections by falling back to same-provider reasoning.
+2. **Defaulting to NVIDIA NIM Preserved 100% of Google's Daily Quota:** Moving default entry from Flash (Attempt 1: `0 / 5`, `$0.069478`, `20 RPD` exhausted on task 1) to Nemotron (Attempt 2: `0` HTTP `429` events across all 5 tasks) confirmed that economy-first exploration with signal-driven escalation is the right topology for quota-constrained pools.
+3. **Container Setup Resilience Directly Unlocked Benchmark Coverage:** Replacing Harbor's `nvm` git-clone install with retry-hardened HTTP/1.1 Node `v22.19.0` tarball downloads and extended setup timeouts raised Best execution from `1 / 5` to `4 / 5` (`copier-2646` remained blocked by a Harbor `CancelledError`).
+4. **Calibrated Pre-Build Predictions Matched Empirical Outcomes:** Scoring frozen `PREDICTIONS.md` against `FAILURES.md` produced a primary Brier score of **`0.1540`** across the five admitted scenarios (`usage-field-drift` and `capacity_shortage` both materialized; `floor-field-rename`, `fallback-flag-mismatch`, and `shallow-ready-promoted` remained at zero).
+
+---
+
+## 4. Reproducibility and Verification
 
 ```powershell
 npm run validate:policy
@@ -34,5 +43,5 @@ node scripts/summarize-harbor.mjs
 ```
 
 - **Locked inputs:** `HELDOUT.md`, `PREDICTIONS.md`, `policy/routing-policy.json`
-- **Implementation:** `plugin/index.mjs`, `plugin/pricing.mjs`, `plugin/policy-enforcer.mjs`, `plugin/resilience.mjs`, `scripts/harbor_routed_pi_agent.py`
-- **Evaluation artifacts:** `RESULTS.md`, `FAILURES.md`, `CLAIMS.md`, `KNOWN_GAPS.md`, `runs/A/A/result.json`, `runs/B/B/result.json`, `runs/Best/Best/result.json`, and `runs/Best/Best/pyinfra-dev__pyinfra-1679_interf__SMResGD/agent/routing.jsonl`
+- **Verified code & tests:** `plugin/`, `policy/`, `scripts/harbor_routed_pi_agent.py`, `scripts/harbor-heldout.ps1` (`31 / 31` unit tests passing)
+- **Empirical artifacts:** `RESULTS.md`, `FAILURES.md`, `CLAIMS.md`, `KNOWN_GAPS.md`, `runs/A/A/result.json`, `runs/B/B/result.json`, `runs/Best/Best/result.json`, `runs/Best/Best/*/agent/routing.jsonl`, and `runs/Best-attempt1/Best/result.json`

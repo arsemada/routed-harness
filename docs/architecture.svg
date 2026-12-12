@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 476" width="1200" height="476" role="img" aria-labelledby="title desc">
+  <title id="title">The Routed Harness — Multi-Provider Model Routing Architecture</title>
+  <desc id="desc">Timeless system architecture diagram showing Pi Coding Agent lifecycle hooks, untrusted decision engines, fail-closed policy enforcer, 3-tier Google and NVIDIA model pool, context integrity and resilience loop, and observability trail.</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#172033"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrowAccent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .title { font-size: 22px; font-weight: 700; fill: #f8fafc; letter-spacing: 0.4px; }
+      .subtitle { font-size: 13px; fill: #94a3b8; }
+      .badgeText { font-size: 12px; font-weight: 600; text-anchor: middle; }
+      .cardTitle { font-size: 14px; font-weight: 700; fill: #f8fafc; }
+      .cardSub { font-size: 11px; font-weight: 600; fill: #94a3b8; }
+      .item { font-size: 12px; fill: #cbd5e1; }
+      .itemMono { font-size: 11px; fill: #e2e8f0; }
+      .tierTitle { font-size: 11px; font-weight: 700; fill: #f8fafc; }
+      .tierSub { font-size: 10.5px; fill: #cbd5e1; }
+      .arrowLabel { font-size: 10.5px; font-weight: 600; fill: #94a3b8; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect x="2" y="2" width="1196" height="472" rx="18" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="36" y="46" class="font title">THE ROUTED HARNESS</text>
+  <text x="36" y="68" class="font subtitle">Fail-Closed, Cache-Aware Multi-Provider Model Routing for Pi Coding Agent</text>
+
+  <!-- Timeless Architecture Badges -->
+  <rect x="768" y="30" width="124" height="30" rx="15" fill="#064e3b" fill-opacity="0.45" stroke="#10b981" stroke-width="1.2"/>
+  <text x="830" y="49" class="font badgeText" fill="#6ee7b7">Multi-Provider</text>
+
+  <rect x="902" y="30" width="116" height="30" rx="15" fill="#0c4a6e" fill-opacity="0.45" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="960" y="49" class="font badgeText" fill="#7dd3fc">Cache-Aware</text>
+
+  <rect x="1028" y="30" width="136" height="30" rx="15" fill="#3b0764" fill-opacity="0.45" stroke="#a78bfa" stroke-width="1.2"/>
+  <text x="1096" y="49" class="font badgeText" fill="#ddd6fe">Fail-Closed Policy</text>
+
+  <line x1="36" y1="86" x2="1164" y2="86" stroke="#1e293b" stroke-width="1"/>
+
+  <!-- ROW 1: 4-Stage Routing Pipeline -->
+
+  <!-- Stage 1: Pi Agent -->
+  <rect x="36" y="106" width="212" height="186" rx="12" fill="url(#cardBg)" stroke="#38bdf8" stroke-width="1.5"/>
+  <rect x="36" y="106" width="212" height="6" rx="3" fill="#38bdf8"/>
+  <text x="52" y="134" class="font cardTitle">1. Pi Coding Agent</text>
+  <text x="52" y="152" class="font cardSub">Lifecycle Extension Hooks</text>
+  <line x1="52" y1="162" x2="232" y2="162" stroke="#1e293b" stroke-width="1"/>
+  <text x="52" y="182" class="mono itemMono">• before_agent_start</text>
+  <text x="52" y="203" class="mono itemMono">• turn_start (inner loop)</text>
+  <text x="52" y="224" class="mono itemMono">• tool_execution_end</text>
+  <text x="52" y="245" class="mono itemMono">• message_end, turn_end</text>
+  <text x="52" y="266" class="mono itemMono">• session_compact</text>
+  <text x="52" y="283" class="font cardSub" fill="#7dd3fc">+ /route status | on | off</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="250" y1="199" x2="292" y2="199" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="271" y="189" class="font arrowLabel">signals</text>
+
+  <!-- Stage 2: Decision Engine -->
+  <rect x="296" y="106" width="212" height="186" rx="12" fill="url(#cardBg)" stroke="#818cf8" stroke-width="1.5"/>
+  <rect x="296" y="106" width="212" height="6" rx="3" fill="#818cf8"/>
+  <text x="312" y="134" class="font cardTitle">2. Decision Engine</text>
+  <text x="312" y="152" class="font cardSub">Untrusted Advisor (No Floors)</text>
+  <line x1="312" y1="162" x2="492" y2="162" stroke="#1e293b" stroke-width="1"/>
+  <text x="312" y="182" class="mono itemMono">• heuristic-engine.mjs</text>
+  <text x="312" y="203" class="mono itemMono">• llm-judge-engine.mjs</text>
+  <text x="312" y="228" class="font item">Scores live turn signals:</text>
+  <text x="312" y="247" class="font item">failures, stalls, repeated</text>
+  <text x="312" y="264" class="font item">edits, clean read-only turns</text>
+  <text x="312" y="283" class="font cardSub" fill="#a5b4fc">Proposes (model_id, effort)</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="510" y1="199" x2="552" y2="199" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="531" y="189" class="font arrowLabel">advice</text>
+
+  <!-- Stage 3: Policy Enforcer -->
+  <rect x="556" y="106" width="262" height="186" rx="12" fill="url(#cardBg)" stroke="#f59e0b" stroke-width="1.5"/>
+  <rect x="556" y="106" width="262" height="6" rx="3" fill="#f59e0b"/>
+  <text x="572" y="134" class="font cardTitle">3. Fail-Closed Enforcer</text>
+  <text x="572" y="152" class="font cardSub">routing-policy.json · JSON Schema</text>
+  <line x1="572" y1="162" x2="802" y2="162" stroke="#1e293b" stroke-width="1"/>
+  <text x="572" y="182" class="font item">• <tspan class="mono" fill="#fde68a">kill_switch</tspan> (live env &amp; /route)</text>
+  <text x="572" y="203" class="font item">• <tspan class="mono" fill="#fde68a">path_floors</tspan> (payments, auth, sec)</text>
+  <text x="572" y="224" class="font item">• <tspan class="mono" fill="#fde68a">no_switch</tspan> cache-payback veto</text>
+  <text x="572" y="245" class="font item">• <tspan class="mono" fill="#fde68a">cost_ceiling</tspan> &amp; latency cap</text>
+  <text x="572" y="266" class="font item">• <tspan class="mono" fill="#fde68a">cooldowns</tspan> (429 / 503 failover)</text>
+  <text x="572" y="283" class="font cardSub" fill="#fcd34d">Overrides untrusted proposals</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="820" y1="199" x2="862" y2="199" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrowAccent)"/>
+  <text x="841" y="189" class="font arrowLabel" fill="#7dd3fc">apply</text>
+
+  <!-- Stage 4: Multi-Provider Pool -->
+  <rect x="866" y="106" width="298" height="186" rx="12" fill="url(#cardBg)" stroke="#10b981" stroke-width="1.5"/>
+  <rect x="866" y="106" width="298" height="6" rx="3" fill="#10b981"/>
+  <text x="882" y="133" class="font cardTitle">4. Tiered Model Pool</text>
+
+  <!-- Tier 3 -->
+  <rect x="880" y="144" width="270" height="42" rx="8" fill="#2e1065" fill-opacity="0.55" stroke="#a78bfa" stroke-width="1"/>
+  <text x="892" y="161" class="mono tierTitle">T3 · google/gemini-4-hydrogen</text>
+  <text x="892" y="177" class="font tierSub">Frontier · Sensitive Paths &amp; Fallback</text>
+
+  <!-- Tier 2 -->
+  <rect x="880" y="193" width="270" height="42" rx="8" fill="#451a03" fill-opacity="0.55" stroke="#fbbf24" stroke-width="1"/>
+  <text x="892" y="210" class="mono tierTitle">T2 · google/gemini-3.8-flash</text>
+  <text x="892" y="226" class="font tierSub">Standard · Struggle Escalation</text>
+
+  <!-- Tier 1 -->
+  <rect x="880" y="242" width="270" height="42" rx="8" fill="#064e3b" fill-opacity="0.55" stroke="#34d399" stroke-width="1"/>
+  <text x="892" y="259" class="mono tierTitle">T1 · nvidia/nemotron-3.5-lightning</text>
+  <text x="892" y="275" class="font tierSub">Economy · Fast Default Entry</text>
+
+  <!-- Downward connectors from Row 1 to Row 2 -->
+  <line x1="142" y1="292" x2="142" y2="320" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="687" y1="292" x2="687" y2="320" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- ROW 2: Timeless Supporting Subsystems -->
+
+  <!-- Left Card: Switch Economics & Resilience -->
+  <rect x="36" y="322" width="554" height="126" rx="12" fill="url(#cardBg)" stroke="#334155" stroke-width="1.3"/>
+  <text x="54" y="348" class="font cardTitle">Switch Economics, Context Integrity &amp; Resilience</text>
+  <line x1="54" y1="358" x2="572" y2="358" stroke="#1e293b" stroke-width="1"/>
+  <text x="54" y="379" class="font item">• <tspan class="mono" fill="#7dd3fc">pricing.mjs</tspan>: compares warm-cache stay cost vs. destination write penalty</text>
+  <text x="54" y="401" class="font item">• <tspan class="mono" fill="#7dd3fc">resilience.mjs</tspan>: automatic cooldowns on HTTP 429 / 503 &amp; provider failover</text>
+  <text x="54" y="423" class="font item">• <tspan class="mono" fill="#7dd3fc">subtask.mjs</tspan>: compaction cache resets &amp; parent-free sub-tasks on 413</text>
+
+  <!-- Right Card: Observability & Controls -->
+  <rect x="610" y="322" width="554" height="126" rx="12" fill="url(#cardBg)" stroke="#334155" stroke-width="1.3"/>
+  <text x="628" y="348" class="font cardTitle">Observability, Receipts &amp; Runtime Controls</text>
+  <line x1="628" y1="358" x2="1146" y2="358" stroke="#1e293b" stroke-width="1"/>
+  <text x="628" y="379" class="font item">• <tspan class="mono" fill="#6ee7b7">routing.jsonl</tspan>: logs proposals, policy overrides, cache hits, &amp; switch math</text>
+  <text x="628" y="401" class="font item">• <tspan class="mono" fill="#6ee7b7">kill_switch</tspan>: ROUTED_HARNESS_ENABLED &amp; /route off pin frontier instantly</text>
+  <text x="628" y="423" class="font item">• <tspan class="mono" fill="#6ee7b7">receipts</tspan>: reports actual spend vs. frontier baseline &amp; dropped thinking</text>
+</svg>

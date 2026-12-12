@@ -1,30 +1,32 @@
 # Known Gaps and Next Engineering Iterations
 
-Each gap below comes directly from observed behavior in the Week 1 Docker smoke test and Harbor held-out runs (`runs/A`, `runs/B`, `runs/Best`).
+Every gap below is traced directly to observed artifacts from Configurations A, B, Best Attempt 1 (`runs/Best-attempt1`), and Best Attempt 2 (`runs/Best/Best`).
 
 ---
 
-## 1. Mid-Loop Provider Failover on HTTP `429` and `503`
+## 1. Cross-Provider Tool History Incompatibility (`HTTP 400 thought_signature`)
 
-- **Observed gap:** `plugin/resilience.mjs` already computes a cross-provider failover target (`nvidia/nemotron-3.5-lightning-30b-a3b` when Google returns `429` or `503`), and `after_provider_response` logs `provider_status`. However, `routeTurn()` executes inside `before_agent_start`, which fires once per Pi process. When Google returned HTTP `429` during turn 22 of `pyinfra-1679`, Pi exited with `stopReason: "error"` before another `before_agent_start` could apply `setModel()`.
-- **Planned fix:** Apply provider cooldown and immediate `pi.setModel()` failover inside `after_provider_response` or `turn_end` when `status` is `429` or `503`, paired with an automated continuation prompt so multi-turn SWE-rebench sessions transition cleanly to NVIDIA NIM mid-task.
+- **Observed gap:** In Configuration Best Attempt 2, all 4 executed tasks (`hermes-webui-330`, `pyinfra-1679`, `fusesoc-776`, `ytmusicapi-909`) escalated cleanly from `nvidia/nemotron-3.5-lightning-30b-a3b` to `google/gemini-3.8-flash` (`medium` thinking) on `"consecutive failures"`. On the immediate post-switch request, Google's `google-generative-ai` API returned `HTTP 400 INVALID_ARGUMENT: Function call is missing a thought_signature in functionCall parts` because prior assistant `toolCall` turns produced by NVIDIA's `openai-completions` API carry `thinkingSignature: "reasoning_content"` and omit Gemini's cryptographic `thought_signature`. Because `handleMidTurnFailover()` handles `429` and `503` only, the `400` error terminated all 4 tasks with `0` post-switch tokens.
+- **Concrete architectural fixes:**
+  1. **Fresh sub-task handoff across incompatible tool-signature families:** Detect cross-provider transitions from OpenAI-compatible endpoints into Gemini thinking models inside `routeTurn()` and route them through the existing parent-free sub-task handoff (`plugin/subtask.mjs`, currently used for HTTP `413`), summarizing file state and failing test output into a clean user prompt containing zero unsigned `functionCall` turns.
+  2. **HTTP `400` signature-mismatch recovery in `handleMidTurnFailover()`:** Extend `extractErrorStatus()` and `handleMidTurnFailover()` in `plugin/resilience.mjs` and `plugin/index.mjs` to catch `HTTP 400` `thought_signature` rejections, mark cross-provider transcript replay incompatible for the active session, and automatically fall back to same-provider high-effort reasoning via `followUp` continuation so the task never aborts mid-run.
 
-## 2. Daily Request Quota (`RPD`) Budgeting Across Trials
+## 2. Escalation Sensitivity to Benign Non-Zero Tool Exit Codes
 
-- **Observed gap:** `policy/routing-policy.json` tracks per-task reference USD ceilings (`$2.50` soft cap, `$3.50` hard stop) without tracking cumulative daily request counts (`RPD`). On Google AI Studio's free tier, `gemini-4-hydrogen` and `gemini-3.8-flash` each enforce `20` requests per day. A single 22-turn trial (`pyinfra-1679`) exhausted the entire daily Flash allowance, leaving `0` requests for `ytmusicapi` and `hermes`.
-- **Planned fix:** Persist a per-model daily request ledger alongside session state, route high-turn exploration and search loops to high-throughput NVIDIA NIM endpoints by default, and reserve scarce Google daily requests for final synthesis or floored paths.
+- **Observed gap:** `noteTool()` counts any non-zero bash `exitCode` (such as `grep` returning exit code `1` when a pattern has no match) as a consecutive failure. Two consecutive unmatched `grep` probes triggered an escalation from NVIDIA to Google Flash before the agent had actually written a patch or hit a failing test suite.
+- **Planned fix:** Distinguish genuine test/build failures (`pytest`, `unittest`, `npm test`, edit/write errors) from benign search exits (`grep`/`rg` exit code `1` with empty stderr) so escalations fire strictly on true debugging struggle.
 
-## 3. Per-Container Pi Installation Reliability in Harbor
+## 3. Persistent Cross-Trial Daily Quota (`RPD`) Budgeting
 
-- **Observed gap:** `RoutedPi` inherits Harbor's default `Pi.install()` path, which downloads `nvm`, installs Node `22`, and runs `npm install -g @earendil-works/pi-coding-agent@1.10.0` inside every SWE-rebench task container. In Configuration Best, `copier-org__copier-2646` failed with `NonZeroAgentExitCodeError` (exit `1`) and `olofk__fusesoc-776_interface` hit `AgentSetupTimeoutError` after `360.0 s`. The repo's `Dockerfile` preinstalls Pi `1.10.0` for the local smoke image while Harbor tasks start from upstream `swerebench/...` base images.
-- **Planned fix:** Cache a pre-built Node `22` + Pi `1.10.0` tarball or local registry mirror mounted into Harbor containers so agent setup completes in seconds without depending on repeated GitHub/npm downloads.
+- **Observed gap:** `policy/routing-policy.json` tracks per-task reference USD ceilings (`$2.50` soft cap, `$3.50` hard stop) and `state.cooldownUntil` tracks reactive `429` cooldowns after an error occurs, while omitting a proactive cross-trial daily request counter (`RPD`) for Google's `20 RPD` free tier.
+- **Planned fix:** Persist a per-model daily request counter across Harbor trials so the router proactively budgets remaining daily Google calls across a multi-task batch before hitting `429`.
 
-## 4. Single-Key Free-Tier Capacity Ceiling
+## 4. Harbor Setup Cancellation Variance (`copier-2646` `CancelledError`)
 
-- **Observed gap:** Evaluating five multi-turn SWE-rebench tasks requires 60–150+ LLM calls per configuration, exceeding a single free-tier Google AI Studio project's `20 RPD` cap per model.
-- **Planned fix:** Support multi-provider throughput-weighted defaults (starting on NVIDIA NIM or additional free/open-weight endpoints) or optional multi-project key rotation for batch benchmark evaluations.
+- **Observed gap:** Hardening `RoutedPi.install()` with direct HTTP/1.1 Node `v22.19.0` tarball downloads and `--agent-setup-timeout-multiplier 2` raised Configuration Best container execution from `1 / 5` (Attempt 1) to `4 / 5` (Attempt 2), while `copier-org__copier-2646` still encountered a Harbor-level `CancelledError` after `3m 31s`.
+- **Planned fix:** Mount a host-cached Node `22` + `@earendil-works/pi-coding-agent@1.10.0` artifact directory into Harbor containers so setup runs offline in seconds with zero external network variability.
 
-## 5. Noisy `usage_field_drift` Rows on Empty Lifecycle Envelopes
+## 5. Empty Lifecycle Envelope Noise in `routing.jsonl`
 
-- **Observed gap:** While real Pi `1.10.0` assistant usage rows are metered cleanly (`observed_cache_field: "cacheRead"`, `field_drift: false`), Pi emits empty intermediate envelopes containing zero token fields that still emit `usage_field_drift` rows in `routing.jsonl`. These rows leave cumulative totals unchanged while adding noise to JSONL traces.
-- **Planned fix:** Filter non-assistant and empty lifecycle envelopes prior to calling `normalizeUsage()` so `usage_field_drift` triggers exclusively on genuine assistant responses missing known token fields.
+- **Observed gap:** Real Pi `1.10.0` assistant usage rows are accurately metered (`observed_cache_field: "cacheRead"`, `field_drift: false`), while Pi's empty zero-token lifecycle envelopes still write `usage_field_drift` lines into `routing.jsonl`.
+- **Planned fix:** Filter non-assistant and empty lifecycle envelopes prior to calling `normalizeUsage()` so `usage_field_drift` fires strictly on genuine assistant responses missing recognized token fields.
