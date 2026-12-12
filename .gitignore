@@ -38,6 +38,7 @@ htmlcov/
 # Runtime and evaluation artifacts (keep directory structure; ignore bulky outputs)
 traces/*.jsonl
 !traces/smoke-run1-usage-drift.jsonl
+!traces/best/*.jsonl
 traces/session-state.json
 *.log
 tmp/

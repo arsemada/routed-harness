@@ -12,7 +12,7 @@ fs.mkdirSync(path.dirname(tracePath), { recursive: true });
 fs.rmSync(tracePath, { force: true });
 fs.rmSync(path.resolve("traces", "session-state.json"), { force: true });
 
-function runTurn(prompt, args) {
+function runTurn(prompt, args, extraEnv = {}) {
   const result = spawnSync(
     "pi",
     [
@@ -25,7 +25,11 @@ function runTurn(prompt, args) {
       extension,
       ...args,
     ],
-    { input: prompt, encoding: "utf8" }
+    {
+      input: prompt,
+      encoding: "utf8",
+      env: { ...process.env, ...extraEnv },
+    }
   );
   if (result.status !== 0) {
     process.stderr.write(result.stdout ?? "");
@@ -35,10 +39,14 @@ function runTurn(prompt, args) {
 }
 
 runTurn(
-  "Read package.json and reply with only its name field. Do not edit files.",
-  ["--provider", "google", "--model", "gemini-3.8-flash"]
+  "Reply with the single word ready. Do not call tools or edit files.",
+  ["--provider", "nvidia", "--model", "nvidia/nemotron-3.5-lightning-30b-a3b"]
 );
-runTurn("Reply with the single word done. Do not edit files.", ["--continue"]);
+runTurn(
+  "Reply with the single word done. Do not call tools or edit files.",
+  ["--continue"],
+  { ROUTED_HARNESS_ENABLED: "false" }
+);
 
 const rows = fs
   .readFileSync(tracePath, "utf8")
@@ -55,14 +63,15 @@ const nextUsage = rows
   .find(
     (row) =>
       row.event === "usage" &&
-      row.provider === "nvidia" &&
+      row.provider === "google" &&
       (row.usage?.input_tokens ?? 0) > 0
   );
 
 const proved =
   routes.length >= 2 &&
-  first.model_id === "google/gemini-3.8-flash" &&
-  second.model_id === "nvidia/nemotron-3.5-lightning-30b-a3b" &&
+  first.model_id === "nvidia/nemotron-3.5-lightning-30b-a3b" &&
+  first.model_applied === true &&
+  second.model_id === "google/gemini-4-hydrogen" &&
   second.model_applied === true &&
   nextUsage?.actual_usd === 0 &&
   (nextUsage?.reference_usd ?? 0) > 0;

@@ -1,5 +1,6 @@
 import { matchPathFloor, resolveKillSwitch } from "../policy/validator.mjs";
 import { compareStayVsSwitch, modelById } from "./pricing.mjs";
+import { isModelInCooldown } from "./resilience.mjs";
 
 const EFFORT_RANK = { low: 0, medium: 1, high: 2 };
 
@@ -13,11 +14,12 @@ function cheapest(models) {
   )[0] ?? null;
 }
 
-function eligible(policy, minTier, maxLatency) {
+function eligible(policy, minTier, maxLatency, cooldownUntil = null, now = Date.now()) {
   return policy.models.filter(
     (model) =>
       model.tier >= minTier &&
-      (maxLatency == null || model.expected_p95_latency_ms <= maxLatency)
+      (maxLatency == null || model.expected_p95_latency_ms <= maxLatency) &&
+      (!cooldownUntil || !isModelInCooldown(cooldownUntil, model.id, now))
   );
 }
 
@@ -27,17 +29,21 @@ function raiseEffort(effort, minEffort) {
 }
 
 /**
- * Applies path floors, latency ceilings, cost caps, the kill switch, and no-switch
- * after an engine has already proposed a model.
+ * Applies path floors, latency ceilings, provider cooldowns, cost caps,
+ * the kill switch, and no-switch rules after an engine has proposed a model.
  */
 export function enforcePolicy({ policy, proposal, context }) {
   const env = context.env ?? {};
+  const now = context.now ?? Date.now();
+  const cooldownUntil = context.cooldownUntil ?? null;
+  const failover = Boolean(context.failover);
   const kill = resolveKillSwitch(policy, env, {
     runtimeOverride: context.runtimeOverride ?? null,
   });
   const floor = matchPathFloor(policy, context.files ?? []);
   const adjustments = [];
-  const current = modelById(policy, context.currentModelId) ?? modelById(policy, policy.defaults.model_id);
+  const current =
+    modelById(policy, context.currentModelId) ?? modelById(policy, policy.defaults.model_id);
 
   if (!kill.routing_enabled) {
     const model = modelById(policy, kill.fallback_model_id);
@@ -64,6 +70,8 @@ export function enforcePolicy({ policy, proposal, context }) {
   const maxLatency = policy.latency_target.max_p95_latency_ms;
   if (model.tier < floor.floor) {
     const raised =
+      cheapest(eligible(policy, floor.floor, maxLatency, cooldownUntil, now)) ??
+      cheapest(eligible(policy, floor.floor, null, cooldownUntil, now)) ??
       cheapest(eligible(policy, floor.floor, maxLatency)) ??
       cheapest(eligible(policy, floor.floor, null));
     if (raised) model = raised;
@@ -74,8 +82,21 @@ export function enforcePolicy({ policy, proposal, context }) {
   if (raisedEffort !== effort) adjustments.push("min_effort");
   effort = raisedEffort;
 
+  if (cooldownUntil && isModelInCooldown(cooldownUntil, model.id, now)) {
+    const replacement =
+      cheapest(eligible(policy, floor.floor, maxLatency, cooldownUntil, now)) ??
+      cheapest(eligible(policy, 1, maxLatency, cooldownUntil, now)) ??
+      cheapest(eligible(policy, 1, null, cooldownUntil, now));
+    if (replacement && replacement.id !== model.id) {
+      model = replacement;
+      adjustments.push("provider_cooldown");
+    }
+  }
+
   if (model.expected_p95_latency_ms > maxLatency) {
-    const faster = cheapest(eligible(policy, floor.floor, maxLatency));
+    const faster =
+      cheapest(eligible(policy, floor.floor, maxLatency, cooldownUntil, now)) ??
+      cheapest(eligible(policy, floor.floor, maxLatency));
     if (faster) {
       model = faster;
       adjustments.push("latency_ceiling");
@@ -87,6 +108,8 @@ export function enforcePolicy({ policy, proposal, context }) {
   const overBudget = (context.referenceSpendUsd ?? 0) >= policy.cost_ceiling.per_task_usd;
   if (overBudget) {
     const cheap =
+      cheapest(eligible(policy, floor.floor, maxLatency, cooldownUntil, now)) ??
+      cheapest(eligible(policy, floor.floor, null, cooldownUntil, now)) ??
       cheapest(eligible(policy, floor.floor, maxLatency)) ??
       cheapest(eligible(policy, floor.floor, null));
     if (cheap && current && current.tier >= floor.floor && cheap.tier < model.tier) {
@@ -99,12 +122,24 @@ export function enforcePolicy({ policy, proposal, context }) {
     }
   }
 
-  const policyForced = adjustments.some((item) => item === "path_floor" || item === "latency_ceiling");
+  const currentCooledDown =
+    Boolean(current && cooldownUntil && isModelInCooldown(cooldownUntil, current.id, now));
+  const policyForced =
+    failover ||
+    currentCooledDown ||
+    adjustments.some(
+      (item) =>
+        item === "path_floor" || item === "latency_ceiling" || item === "provider_cooldown"
+    );
+
   if (current && model.id !== current.id && !policyForced) {
     const preview = economicsFor(current, model, context);
     const cooldown = (context.turnsSinceSwitch ?? 0) < policy.no_switch.min_turns_between_switches;
-    const costly = preview.penaltyUsd > policy.no_switch.max_immediate_switch_penalty_usd;
-    const slowPayback = preview.paybackCalls > policy.no_switch.max_payback_calls;
+    const isStepUp = model.tier > current.tier;
+    const costly =
+      !isStepUp && preview.penaltyUsd > policy.no_switch.max_immediate_switch_penalty_usd;
+    const slowPayback =
+      !isStepUp && preview.paybackCalls > policy.no_switch.max_payback_calls;
     if ((cooldown || costly || slowPayback) && current.tier >= floor.floor) {
       model = current;
       adjustments.push("no_switch");
@@ -192,6 +227,9 @@ export function explainDecision(decision) {
     sentences.push(
       `Touched ${rule.file}, which matches ${rule.pattern}, so the floor is tier ${decision.floor.floor} at ${decision.floor.min_effort} effort.`
     );
+  }
+  if (decision.adjustments?.includes("provider_cooldown")) {
+    sentences.push("A model in active provider cooldown was bypassed for an available endpoint.");
   }
   if (decision.adjustments?.includes("no_switch")) {
     sentences.push("A voluntary model switch was blocked because it would waste a warm prompt cache.");

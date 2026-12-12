@@ -11,16 +11,22 @@ import {
   normalizeUsage,
   referenceCostUsd,
 } from "./pricing.mjs";
-import { planProviderGuardrail } from "./resilience.mjs";
+import {
+  cooldownDurationMs,
+  extractErrorStatus,
+  planProviderGuardrail,
+} from "./resilience.mjs";
 import { spawnFreshSubtask, writeSubtaskSpec } from "./subtask.mjs";
 import { createTracer, formatReceipt } from "./tracer.mjs";
 
 const POLICY_PATH = fileURLToPath(new URL("../policy/routing-policy.json", import.meta.url));
+const MAX_FAILOVER_CONTINUATIONS = 3;
 
 /** Hook names confirmed on @earendil-works/pi-coding-agent@1.10.0 ExtensionAPI.on. */
 export const PI_HOOKS = [
   "session_start",
   "before_agent_start",
+  "turn_start",
   "message_end",
   "turn_end",
   "tool_execution_end",
@@ -53,10 +59,15 @@ export function createSessionState(policy, now = Date.now()) {
     runtimeOverride: null,
     lastHttpStatus: null,
     httpAttempt: 0,
+    cooldownUntil: {},
+    failoverContinuations: 0,
+    lastFailoverKey: null,
+    lastPrompt: "",
     lastDecision: null,
     turnWrote: false,
     turnFailed: false,
     turnRead: false,
+    turnFiles: [],
     signals: {
       consecutiveFailures: 0,
       consecutiveCleanTurns: 0,
@@ -112,17 +123,32 @@ function loadDotEnv(env) {
   return env;
 }
 
+function mergedFiles(contextFiles, stateFiles) {
+  const out = [];
+  for (const item of [...(contextFiles ?? []), ...(stateFiles ?? [])]) {
+    if (typeof item === "string" && item.length > 0 && !out.includes(item)) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 export async function routeTurn({ policy, engine, state, context }) {
+  const now = context.now ?? Date.now();
+  const cooldownUntil = state.cooldownUntil ?? {};
+  const files = mergedFiles(context.files, state.turnFiles);
   const guard = planProviderGuardrail({
     status: context.httpStatus,
     attempt: state.httpAttempt ?? 0,
     policy,
     currentModelId: state.currentModelId,
+    cooldownUntil,
+    now,
   });
   if (guard.action === "fresh_subtask") {
     const spec = writeSubtaskSpec({
       goal: context.prompt || "Continue the task in a smaller fresh context.",
-      files: context.files ?? [],
+      files,
       constraints: [
         "Parent conversation is excluded.",
         `The previous provider call returned HTTP ${context.httpStatus}.`,
@@ -165,6 +191,10 @@ export async function routeTurn({ policy, engine, state, context }) {
     proposal,
     context: {
       ...context,
+      files,
+      now,
+      cooldownUntil,
+      failover: Boolean(context.failover || guard.modelId),
       runtimeOverride: state.runtimeOverride ?? null,
       currentModelId: state.currentModelId,
       turnsSinceSwitch: state.turnsSinceSwitch,
@@ -177,11 +207,13 @@ export async function routeTurn({ policy, engine, state, context }) {
   return { kind: "route", guard, decision };
 }
 
-export function applyDecision(state, decision, now = Date.now()) {
+export function applyDecision(state, decision, now = Date.now(), policy = null) {
   if (!decision || decision.blocked) {
     state.lastDecision = decision;
     return state;
   }
+  const prevModel = policy ? modelById(policy, state.currentModelId) : null;
+  const nextModel = decision.model ?? (policy ? modelById(policy, decision.model_id) : null);
   if (decision.model_id !== state.currentModelId) {
     state.droppedThinkingTokens += decision.economics?.droppedThinkingTokens ?? 0;
     state.switches += 1;
@@ -189,6 +221,11 @@ export function applyDecision(state, decision, now = Date.now()) {
     state.prefixTokens = 0;
     state.compacted = false;
     state.cacheAnchorMs = now;
+    if (prevModel && nextModel && nextModel.tier > prevModel.tier) {
+      state.signals.consecutiveFailures = 0;
+      state.signals.repeatedRegionEdits = 0;
+      state.signals.stalledTurns = 0;
+    }
   }
   state.currentModelId = decision.model_id;
   state.effort = decision.effort;
@@ -198,8 +235,21 @@ export function applyDecision(state, decision, now = Date.now()) {
 
 export function noteTool(state, event) {
   const name = String(event?.toolName ?? event?.name ?? "");
-  const failed = Boolean(event?.isError || event?.error || event?.result?.isError);
+  const exitCode = event?.result?.details?.exitCode;
+  const failed = Boolean(
+    event?.isError ||
+      event?.error ||
+      event?.result?.isError ||
+      (typeof exitCode === "number" && exitCode !== 0)
+  );
   const file = event?.args?.path ?? event?.args?.file_path ?? event?.input?.path ?? null;
+  if (typeof file === "string" && file.length > 0) {
+    if (!Array.isArray(state.turnFiles)) state.turnFiles = [];
+    if (!state.turnFiles.includes(file)) {
+      state.turnFiles.push(file);
+      if (state.turnFiles.length > 32) state.turnFiles.shift();
+    }
+  }
   if (failed) {
     state.turnFailed = true;
     state.signals.consecutiveFailures += 1;
@@ -280,8 +330,16 @@ export function saveSessionState(file, state) {
 
 export function restoreSessionState(state, saved) {
   if (!saved || typeof saved !== "object") return state;
-  const signals = { ...state.signals, ...(saved.signals && typeof saved.signals === "object" ? saved.signals : {}) };
-  Object.assign(state, saved, { signals });
+  const signals = {
+    ...state.signals,
+    ...(saved.signals && typeof saved.signals === "object" ? saved.signals : {}),
+  };
+  const cooldownUntil = {
+    ...(state.cooldownUntil ?? {}),
+    ...(saved.cooldownUntil && typeof saved.cooldownUntil === "object" ? saved.cooldownUntil : {}),
+  };
+  const turnFiles = Array.isArray(saved.turnFiles) ? saved.turnFiles.slice(-32) : state.turnFiles;
+  Object.assign(state, saved, { signals, cooldownUntil, turnFiles });
   return state;
 }
 
@@ -381,6 +439,28 @@ export function registerFreeTierProviders(pi, policy) {
   }
 }
 
+function emitRouteTrace(tracer, state, decision, applied) {
+  tracer.write({
+    event: decision.blocked ? "budget_hard_stop" : "route",
+    model_id: decision.model_id,
+    effort: decision.effort,
+    engine: decision.proposal?.source ?? null,
+    rationale: decision.proposal?.reasons ?? [],
+    confidence: decision.proposal?.confidence ?? null,
+    policy_overrides: decision.adjustments,
+    proposal: decision.proposal?.model_id ?? decision.proposal?.model ?? null,
+    actual_usd: 0,
+    reference_usd: state.referenceUsd,
+    input_tokens: state.inputTokens,
+    cached_tokens: state.cachedTokens,
+    output_tokens: state.outputTokens,
+    stay_cost_usd: decision.economics?.stayCostUsd ?? null,
+    switch_cost_usd: decision.economics?.switchCostUsd ?? null,
+    penalty_usd: decision.economics?.penaltyUsd ?? null,
+    model_applied: applied.ok,
+  });
+}
+
 export function createExtension(options = {}) {
   const policy = options.policy ?? loadPolicy(options.policyPath ?? POLICY_PATH);
   const env = options.env ?? loadDotEnv(process.env);
@@ -404,6 +484,186 @@ export function createExtension(options = {}) {
     }
   };
 
+  async function runRoutingPass(pi, ctx, { prompt = "", onlyOnChange = false } = {}) {
+    const timestamp = now();
+    const elapsedSec = Math.max(0, (timestamp - state.cacheAnchorMs) / 1000);
+    const outcome = await routeTurn({
+      policy,
+      engine,
+      state,
+      context: {
+        env,
+        now: timestamp,
+        files: ctx?.files ?? [],
+        prompt,
+        httpStatus: state.lastHttpStatus,
+        elapsedSec,
+        deltaTokens: 0,
+        outputTokens: 0,
+      },
+    });
+    state.lastHttpStatus = null;
+    if (outcome.kind === "subtask") {
+      tracer.write({
+        event: "fresh_subtask",
+        spec: outcome.subtask.spec,
+        kill_switch: outcome.subtask.kill_switch,
+      });
+      pi.appendEntry?.("routed-harness-subtask", { spec: outcome.subtask.spec, messages: [] });
+      notify(ctx, outcome.subtask.spec, "warning");
+      return;
+    }
+    const decision = outcome.decision;
+    const changed =
+      decision.model_id !== state.currentModelId ||
+      decision.effort !== state.effort ||
+      decision.blocked;
+    if (onlyOnChange && !changed) {
+      state.lastDecision = decision;
+      return;
+    }
+    applyDecision(state, decision, timestamp, policy);
+    const applied = decision.blocked
+      ? { ok: false, reason: decision.block_reason }
+      : await applyModel(pi, ctx, decision.model, decision.effort);
+    emitRouteTrace(tracer, state, decision, applied);
+    if (!applied.ok && !decision.blocked) {
+      tracer.write({
+        event: applied.reason,
+        model_id: decision.model_id,
+        message: applied.message,
+      });
+    }
+    if (decision.blocked) {
+      notify(ctx, explainDecision(decision), "error");
+      return;
+    }
+    if (outcome.guard.backoffMs > 0) {
+      tracer.write({
+        event: "backoff",
+        backoff_ms: outcome.guard.backoffMs,
+        reason: outcome.guard.reason,
+      });
+    }
+    persist();
+  }
+
+  async function handleMidTurnFailover(pi, ctx, message) {
+    if (!message || (message.role && message.role !== "assistant")) return false;
+    const status = extractErrorStatus(message, state.lastHttpStatus);
+    const isError = message.stopReason === "error" || status === 429 || status === 503;
+    if (!isError || (status !== 429 && status !== 503)) return false;
+
+    const dedupeKey = `${status}:${message.timestamp ?? ""}:${String(message.errorMessage ?? "").slice(0, 64)}`;
+    if (state.lastFailoverKey === dedupeKey) return false;
+    state.lastFailoverKey = dedupeKey;
+
+    const timestamp = now();
+    const failedModelId = state.currentModelId;
+    const cooldownMs = cooldownDurationMs(status, message);
+    if (!state.cooldownUntil || typeof state.cooldownUntil !== "object") {
+      state.cooldownUntil = {};
+    }
+    if (cooldownMs > 0) {
+      state.cooldownUntil[failedModelId] = timestamp + cooldownMs;
+    }
+
+    const guard = planProviderGuardrail({
+      status,
+      attempt: state.httpAttempt ?? 0,
+      policy,
+      currentModelId: failedModelId,
+      cooldownUntil: state.cooldownUntil,
+      now: timestamp,
+    });
+    state.lastHttpStatus = null;
+    if (!guard.modelId || guard.modelId === failedModelId) {
+      persist();
+      return false;
+    }
+
+    const target = modelById(policy, guard.modelId);
+    const proposal = {
+      model: guard.modelId,
+      model_id: guard.modelId,
+      effort: target?.supports_thinking ? "medium" : "low",
+      confidence: 1,
+      reasons: [guard.reason, "immediate_failover"],
+      source: `resilience+${guard.reason}`,
+    };
+    const elapsedSec = Math.max(0, (timestamp - state.cacheAnchorMs) / 1000);
+    const decision = enforcePolicy({
+      policy,
+      proposal,
+      context: {
+        env,
+        now: timestamp,
+        files: mergedFiles(ctx?.files, state.turnFiles),
+        cooldownUntil: state.cooldownUntil,
+        failover: true,
+        runtimeOverride: state.runtimeOverride ?? null,
+        currentModelId: failedModelId,
+        turnsSinceSwitch: state.turnsSinceSwitch,
+        referenceSpendUsd: state.referenceUsd,
+        prefixTokens: state.prefixTokens,
+        thinkingTokens: state.thinkingTokens,
+        compacted: state.compacted,
+        elapsedSec,
+      },
+    });
+    applyDecision(state, decision, timestamp, policy);
+    const applied = decision.blocked
+      ? { ok: false, reason: decision.block_reason }
+      : await applyModel(pi, ctx, decision.model, decision.effort);
+    tracer.write({
+      event: "provider_failover",
+      status,
+      from_model: failedModelId,
+      to_model: decision.model_id,
+      cooldown_ms: cooldownMs,
+      model_applied: applied.ok,
+    });
+    emitRouteTrace(tracer, state, decision, applied);
+    if (!applied.ok && !decision.blocked) {
+      tracer.write({
+        event: applied.reason,
+        model_id: decision.model_id,
+        message: applied.message,
+      });
+    }
+    state.httpAttempt = 0;
+
+    if (
+      applied.ok &&
+      !decision.blocked &&
+      decision.model_id !== failedModelId &&
+      (state.failoverContinuations ?? 0) < MAX_FAILOVER_CONTINUATIONS &&
+      typeof pi.sendUserMessage === "function"
+    ) {
+      state.failoverContinuations = (state.failoverContinuations ?? 0) + 1;
+      try {
+        pi.sendUserMessage(
+          "The previous provider returned an error. Continue the task from where you left off.",
+          { deliverAs: "followUp" }
+        );
+        tracer.write({
+          event: "failover_continuation",
+          status,
+          from_model: failedModelId,
+          to_model: decision.model_id,
+          attempt: state.failoverContinuations,
+        });
+      } catch (error) {
+        tracer.write({
+          event: "failover_continuation_failed",
+          message: error?.message ?? String(error),
+        });
+      }
+    }
+    persist();
+    return applied.ok;
+  }
+
   return function activate(pi) {
     registerFreeTierProviders(pi, policy);
 
@@ -421,88 +681,48 @@ export function createExtension(options = {}) {
         state.effort
       );
       if (!applied.ok) {
-        tracer.write({ event: applied.reason, model_id: state.currentModelId, message: applied.message });
+        tracer.write({
+          event: applied.reason,
+          model_id: state.currentModelId,
+          message: applied.message,
+        });
         notify(ctx, `Routing left the model unchanged (${applied.reason}).`, "warning");
       }
     });
 
     pi.on("before_agent_start", async (event, ctx) => {
-      const elapsedSec = Math.max(0, (now() - state.cacheAnchorMs) / 1000);
-      const outcome = await routeTurn({
-        policy,
-        engine,
-        state,
-        context: {
-          env,
-          files: ctx?.files ?? [],
-          prompt: event?.prompt ?? "",
-          httpStatus: state.lastHttpStatus,
-          elapsedSec,
-          deltaTokens: 0,
-          outputTokens: 0,
-        },
-      });
-      state.lastHttpStatus = null;
-      if (outcome.kind === "subtask") {
-        tracer.write({ event: "fresh_subtask", spec: outcome.subtask.spec, kill_switch: outcome.subtask.kill_switch });
-        pi.appendEntry?.("routed-harness-subtask", { spec: outcome.subtask.spec, messages: [] });
-        notify(ctx, outcome.subtask.spec, "warning");
-        return;
-      }
-      const decision = outcome.decision;
-      applyDecision(state, decision, now());
-      const applied = decision.blocked
-        ? { ok: false, reason: decision.block_reason }
-        : await applyModel(pi, ctx, decision.model, decision.effort);
-      tracer.write({
-        event: decision.blocked ? "budget_hard_stop" : "route",
-        model_id: decision.model_id,
-        effort: decision.effort,
-        engine: decision.proposal?.source ?? null,
-        rationale: decision.proposal?.reasons ?? [],
-        confidence: decision.proposal?.confidence ?? null,
-        policy_overrides: decision.adjustments,
-        proposal: decision.proposal?.model_id ?? decision.proposal?.model ?? null,
-        actual_usd: 0,
-        reference_usd: state.referenceUsd,
-        input_tokens: state.inputTokens,
-        cached_tokens: state.cachedTokens,
-        output_tokens: state.outputTokens,
-        stay_cost_usd: decision.economics?.stayCostUsd ?? null,
-        switch_cost_usd: decision.economics?.switchCostUsd ?? null,
-        penalty_usd: decision.economics?.penaltyUsd ?? null,
-        model_applied: applied.ok,
-      });
-      if (!applied.ok && !decision.blocked) {
-        tracer.write({ event: applied.reason, model_id: decision.model_id, message: applied.message });
-      }
-      if (decision.blocked) {
-        notify(ctx, explainDecision(decision), "error");
-        return;
-      }
-      if (outcome.guard.backoffMs > 0) {
-        tracer.write({ event: "backoff", backoff_ms: outcome.guard.backoffMs, reason: outcome.guard.reason });
-      }
+      state.lastPrompt = event?.prompt ?? state.lastPrompt ?? "";
+      await runRoutingPass(pi, ctx, { prompt: state.lastPrompt, onlyOnChange: false });
     });
 
-    pi.on("message_end", async (event) => {
-      const usage = noteUsage(state, policy, event?.message ?? event);
-      if (!usage) return;
-      tracer.write({
-        event: usage.field_drift ? "usage_field_drift" : "usage",
-        provider: modelById(policy, state.currentModelId)?.provider,
-        usage,
-        actual_usd: 0,
-        reference_usd: state.referenceUsd,
-      });
-      if (!usage.field_drift) persist();
+    pi.on("turn_start", async (event, ctx) => {
+      if ((event?.turnIndex ?? 0) <= 0) return;
+      await runRoutingPass(pi, ctx, { prompt: state.lastPrompt ?? "", onlyOnChange: true });
+    });
+
+    pi.on("message_end", async (event, ctx) => {
+      const msg = event?.message ?? event;
+      const usage = noteUsage(state, policy, msg);
+      if (usage) {
+        tracer.write({
+          event: usage.field_drift ? "usage_field_drift" : "usage",
+          provider: modelById(policy, state.currentModelId)?.provider,
+          usage,
+          actual_usd: 0,
+          reference_usd: state.referenceUsd,
+        });
+        if (!usage.field_drift) persist();
+      }
+      await handleMidTurnFailover(pi, ctx, msg);
     });
 
     pi.on("tool_execution_end", async (event) => {
       noteTool(state, event);
     });
 
-    pi.on("turn_end", async () => {
+    pi.on("turn_end", async (event, ctx) => {
+      const msg = event?.message ?? null;
+      await handleMidTurnFailover(pi, ctx, msg);
       noteTurnEnd(state);
       persist();
     });
@@ -556,7 +776,9 @@ export function createExtension(options = {}) {
             proposal: null,
             context: {
               env,
+              now: now(),
               files: [],
+              cooldownUntil: state.cooldownUntil,
               runtimeOverride: state.runtimeOverride,
               currentModelId: state.currentModelId,
               turnsSinceSwitch: state.turnsSinceSwitch,

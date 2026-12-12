@@ -8,8 +8,8 @@
     "fallback_effort": "high"
   },
   "defaults": {
-    "model_id": "google/gemini-3.8-flash",
-    "effort": "medium"
+    "model_id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "effort": "low"
   },
   "allowed_efforts": ["low", "medium", "high"],
   "models": [

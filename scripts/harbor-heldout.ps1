@@ -59,6 +59,7 @@ function Invoke-HarborConfig {
         --job-name $Name `
         --n-concurrent 1 `
         --environment-build-timeout-multiplier 2 `
+        --agent-setup-timeout-multiplier 2 `
         @ExtraArgs
     if ($LASTEXITCODE -ne 0) { throw "harbor run $Name failed with exit $LASTEXITCODE" }
 }
@@ -80,8 +81,10 @@ foreach ($name in $selected) {
             )
         }
         "Best" {
-            Invoke-HarborConfig -Name "Best" -Model "google/gemini-3.8-flash" -Agent "scripts.harbor_routed_pi_agent:RoutedPi" -ExtraArgs @(
-                "--api-key-name", "GEMINI_API_KEY"
+            Invoke-HarborConfig -Name "Best" -Model "nvidia/nemotron-3.5-lightning-30b-a3b" -Agent "scripts.harbor_routed_pi_agent:RoutedPi" -ExtraArgs @(
+                "--api-key-name", "NVIDIA_API_KEY",
+                "--base-url", "https://integrate.api.nvidia.com/v1",
+                "--agent-kwarg", "model_api=openai-completions"
             )
         }
     }
