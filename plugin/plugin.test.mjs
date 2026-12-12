@@ -123,6 +123,8 @@ test("Pi 1.10.0 usage fields count cache read and write without drift", () => {
 
 test("a clean read-only turn steps down to lightning on the next Pi process", async () => {
   const first = createSessionState(policy);
+  first.currentModelId = flash.id;
+  first.effort = "medium";
   const usage = noteUsage(first, policy, {
     usage: { input: 200, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
   });
@@ -429,4 +431,169 @@ test("Pi model lookup uses provider plus api model id", () => {
   );
   assert.equal(found.provider, "google");
   assert.equal(found.id, "gemini-4-hydrogen");
+});
+
+test("mid-turn 429 immediately puts Google in daily cooldown, fails over to NVIDIA, and queues continuation", async () => {
+  let clock = 1_700_000_000_000;
+  const hooks = {};
+  const setModels = [];
+  const followUps = [];
+  const tracer = createTracer({ memoryOnly: true });
+  const pi = {
+    on(name, handler) {
+      hooks[name] = handler;
+    },
+    registerCommand() {},
+    async setModel(model) {
+      setModels.push(model);
+      return true;
+    },
+    setThinkingLevel() {},
+    appendEntry() {},
+    sendUserMessage(content, options) {
+      followUps.push({ content, options });
+    },
+  };
+  const state = createSessionState(policy, clock);
+  state.currentModelId = flash.id;
+  state.effort = "medium";
+  createExtension({
+    policy,
+    env: {},
+    state,
+    tracer,
+    now: () => clock,
+  })(pi);
+
+  const ctx = {
+    ui: { notify() {} },
+    modelRegistry: {
+      find(provider, id) {
+        return { provider, id };
+      },
+    },
+  };
+  const errorMsg = {
+    role: "assistant",
+    stopReason: "error",
+    timestamp: clock,
+    errorMessage:
+      "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3.8-flash, description: Generate content requests per day limit exceeded on Free Tier. Please retry in 19h51m39s.",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+  };
+
+  await hooks.after_provider_response({ status: 429 });
+  await hooks.message_end({ message: errorMsg }, ctx);
+  await hooks.turn_end({ message: errorMsg }, ctx);
+
+  assert.equal(state.currentModelId, lightning.id);
+  assert.equal(state.switches, 1);
+  assert.equal(setModels.length, 1);
+  assert.equal(setModels[0].provider, "nvidia");
+  assert.equal(setModels[0].id, lightning.api_model);
+  assert.ok(state.cooldownUntil[flash.id] >= clock + 24 * 60 * 60 * 1000);
+  assert.equal(followUps.length, 1);
+  assert.equal(followUps[0].options?.deliverAs, "followUp");
+  assert.ok(tracer.events.some((event) => event.event === "provider_failover" && event.status === 429));
+  assert.ok(
+    tracer.events.some(
+      (event) => event.event === "route" && event.model_id === lightning.id && event.model_applied === true
+    )
+  );
+  assert.ok(tracer.events.some((event) => event.event === "failover_continuation"));
+
+  // Next turn struggle must not bounce back to the cooled-down Flash model.
+  clock += 5000;
+  state.turnsSinceSwitch = 3;
+  state.signals.consecutiveFailures = 2;
+  await hooks.turn_start({ turnIndex: 1 }, ctx);
+  assert.notEqual(state.currentModelId, flash.id);
+});
+
+test("mid-turn 503 immediately fails over to NVIDIA without waiting for before_agent_start", async () => {
+  const clock = 1_700_000_000_000;
+  const hooks = {};
+  const setModels = [];
+  const tracer = createTracer({ memoryOnly: true });
+  const pi = {
+    on(name, handler) {
+      hooks[name] = handler;
+    },
+    registerCommand() {},
+    async setModel(model) {
+      setModels.push(model);
+      return true;
+    },
+    setThinkingLevel() {},
+    appendEntry() {},
+    sendUserMessage() {},
+  };
+  const state = createSessionState(policy, clock);
+  state.currentModelId = flash.id;
+  state.effort = "medium";
+  createExtension({ policy, env: {}, state, tracer, now: () => clock })(pi);
+
+  const ctx = {
+    ui: { notify() {} },
+    modelRegistry: { find(provider, id) { return { provider, id }; } },
+  };
+  await hooks.after_provider_response({ status: 503 });
+  await hooks.turn_end(
+    { message: { role: "assistant", stopReason: "error", timestamp: clock, errorMessage: "503 Service Unavailable" } },
+    ctx
+  );
+
+  assert.equal(state.currentModelId, lightning.id);
+  assert.equal(setModels.length, 1);
+  assert.equal(setModels[0].provider, "nvidia");
+  assert.ok(state.cooldownUntil[flash.id] >= clock + 60_000);
+});
+
+test("default NVIDIA entry escalates to Flash mid-session on consecutive failures and steps back down when clean", async () => {
+  const clock = 1_700_000_000_000;
+  const hooks = {};
+  const setModels = [];
+  const tracer = createTracer({ memoryOnly: true });
+  const pi = {
+    on(name, handler) {
+      hooks[name] = handler;
+    },
+    registerCommand() {},
+    async setModel(model) {
+      setModels.push(model);
+      return true;
+    },
+    setThinkingLevel() {},
+    appendEntry() {},
+  };
+  const state = createSessionState(policy, clock);
+  assert.equal(state.currentModelId, lightning.id);
+  state.prefixTokens = 30_000;
+  createExtension({ policy, env: {}, state, tracer, now: () => clock })(pi);
+
+  const ctx = {
+    ui: { notify() {} },
+    modelRegistry: { find(provider, id) { return { provider, id }; } },
+  };
+
+  await hooks.before_agent_start({ prompt: "Fix failing tests" }, ctx);
+  assert.equal(state.currentModelId, lightning.id);
+
+  // Two failing bash test runs trigger step-up on turn_start despite warm 30k prefix.
+  await hooks.tool_execution_end({ toolName: "bash", result: { details: { exitCode: 1 } } });
+  await hooks.turn_end({}, ctx);
+  await hooks.tool_execution_end({ toolName: "bash", result: { details: { exitCode: 1 } } });
+  await hooks.turn_end({}, ctx);
+  await hooks.turn_start({ turnIndex: 2 }, ctx);
+
+  assert.equal(state.currentModelId, flash.id);
+  assert.equal(state.switches, 1);
+
+  // Two clean read-only turns satisfy cooldown and step back down to NVIDIA.
+  await hooks.turn_end({}, ctx);
+  await hooks.turn_end({}, ctx);
+  await hooks.turn_start({ turnIndex: 4 }, ctx);
+
+  assert.equal(state.currentModelId, lightning.id);
+  assert.equal(state.switches, 2);
 });

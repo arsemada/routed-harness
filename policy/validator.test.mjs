@@ -39,7 +39,8 @@ test("default policy/routing-policy.json loads and validates cleanly", () => {
   assert.ok(Math.abs(inputSpread - 30) < 1e-9);
   assert.ok(Math.abs(outputSpread - 37.5) < 1e-9);
   assert.equal(policy.kill_switch.fallback_model_id, "google/gemini-4-hydrogen");
-  assert.equal(policy.defaults.model_id, "google/gemini-3.8-flash");
+  assert.equal(policy.defaults.model_id, "nvidia/nemotron-3.5-lightning-30b-a3b");
+  assert.equal(policy.defaults.effort, "low");
 });
 
 test("fail-closed regression (floor-field-rename): renaming floor -> min_tier throws", () => {
