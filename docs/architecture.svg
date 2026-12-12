@@ -137,7 +137,7 @@
   <line x1="54" y1="358" x2="572" y2="358" stroke="#1e293b" stroke-width="1"/>
   <text x="54" y="379" class="font item">• <tspan class="mono" fill="#7dd3fc">pricing.mjs</tspan>: compares warm-cache stay cost vs. destination write penalty</text>
   <text x="54" y="401" class="font item">• <tspan class="mono" fill="#7dd3fc">resilience.mjs</tspan>: automatic cooldowns on HTTP 429 / 503 &amp; provider failover</text>
-  <text x="54" y="423" class="font item">• <tspan class="mono" fill="#7dd3fc">subtask.mjs</tspan>: compaction cache resets &amp; parent-free sub-tasks on 413</text>
+  <text x="54" y="423" class="font item">• <tspan class="mono" fill="#7dd3fc">subtask.mjs</tspan>: compaction cache resets &amp; 413 sub-task spec object</text>
 
   <!-- Right Card: Observability & Controls -->
   <rect x="610" y="322" width="554" height="126" rx="12" fill="url(#cardBg)" stroke="#334155" stroke-width="1.3"/>
