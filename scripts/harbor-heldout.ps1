@@ -8,7 +8,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
 Set-Location (Split-Path -Parent $PSScriptRoot)
+# harbor.exe does not put the repo on sys.path, so the Best agent import needs it.
+$env:PYTHONPATH = (Get-Location).Path + $(if ($env:PYTHONPATH) { ";$env:PYTHONPATH" } else { "" })
 
 if (-not (Test-Path ".env")) {
     throw "Missing .env. Harbor needs GEMINI_API_KEY and NVIDIA_API_KEY."
@@ -53,6 +57,8 @@ function Invoke-HarborConfig {
         @include `
         -o "runs/$Name" `
         --job-name $Name `
+        --n-concurrent 1 `
+        --environment-build-timeout-multiplier 2 `
         @ExtraArgs
     if ($LASTEXITCODE -ne 0) { throw "harbor run $Name failed with exit $LASTEXITCODE" }
 }
