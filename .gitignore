@@ -10,6 +10,7 @@ secrets/
 # Dependencies
 node_modules/
 .venv/
+.venv-harbor/
 venv/
 __pycache__/
 *.py[cod]
@@ -35,10 +36,12 @@ htmlcov/
 .parcel-cache/
 
 # Runtime and evaluation artifacts (keep directory structure; ignore bulky outputs)
+traces/*.jsonl
 *.log
 tmp/
 temp/
 .harbor/
+runs/
 docker-data/
 
 # OS and editor noise (do not commit tool-specific project config)
