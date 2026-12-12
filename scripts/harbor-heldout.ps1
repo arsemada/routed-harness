@@ -17,7 +17,11 @@ if (-not (Test-Path "HELDOUT.md")) {
     throw "HELDOUT.md is not in the repo yet. Write the held-out SWE-rebench task ids before this script."
 }
 if (-not $Dataset) {
-    throw "Set HARBOR_DATASET to the Harbor dataset name@version. List candidates with: harbor datasets list"
+    $datasetLine = Select-String -Path "HELDOUT.md" -Pattern 'Dataset:\s*`([^`]+)`' | Select-Object -First 1
+    if ($datasetLine) { $Dataset = $datasetLine.Matches[0].Groups[1].Value }
+}
+if (-not $Dataset) {
+    throw "Set HARBOR_DATASET to the Harbor dataset name@version, or add a Dataset: ``name@version`` line to HELDOUT.md."
 }
 
 $tasks = Select-String -Path "HELDOUT.md" -Pattern '^\s*-\s+`?([A-Za-z0-9_./:-]+)`?\s*$' |
@@ -36,11 +40,12 @@ function Invoke-HarborConfig {
     param(
         [string]$Name,
         [string]$Model,
+        [string]$Agent = "pi",
         [string[]]$ExtraArgs
     )
-    Write-Host "Harbor $Name -> $Model ($($tasks.Count) tasks)"
+    Write-Host "Harbor $Name -> $Model via $Agent ($($tasks.Count) tasks)"
     & $harbor run `
-        -a pi `
+        -a $Agent `
         -m $Model `
         --agent-kwarg "version=1.10.0" `
         --env-file .env `
@@ -69,11 +74,9 @@ foreach ($name in $selected) {
             )
         }
         "Best" {
-            throw @"
-Configuration Best is the routed plugin. Harbor's installed Pi agent only loads its own max-turns extension, not plugin/index.mjs, so a harbor run cannot apply setModel inside the SWE-rebench container yet.
-Prove the switch with: node scripts/smoke-test.mjs
-A and B below are the pinned Harbor runs.
-"@
+            Invoke-HarborConfig -Name "Best" -Model "google/gemini-3.8-flash" -Agent "scripts.harbor_routed_pi_agent:RoutedPi" -ExtraArgs @(
+                "--api-key-name", "GEMINI_API_KEY"
+            )
         }
     }
 }
