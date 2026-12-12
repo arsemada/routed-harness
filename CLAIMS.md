@@ -1,0 +1,14 @@
+# Claims and Evidence Verification
+
+Every quantitative and architectural claim in this repository maps directly to reproducible files and command output on disk. Actual spend reflects the free-tier metering basis (`$0.00`), distinct from Harbor's internal list-price estimate field.
+
+| # | Claim | Status | Supporting Artifact / Command |
+| :---: | --- | :---: | --- |
+| **1** | Actual spend is `$0.00` across Configurations A, B, and Best | **Verified** | `node scripts/summarize-harbor.mjs`; `actualUsd: 0` in all `runs/Best/Best/*/agent/routing.jsonl` receipts; free-tier Google and NVIDIA keys in gitignored `.env` |
+| **2** | The model pool spans `>= 2` providers with a `>= 3x` reference price spread | **Verified** | `policy/routing-policy.json` and `npm run validate:policy`: 2 providers (`google`, `nvidia`), **30.0×** input spread (`$1.50` vs. `$0.05`), **37.5×** output spread (`$7.50` vs. `$0.20`) |
+| **3** | Configuration B is the sole configuration to solve a held-out task (`1 / 5` overall, `1 / 4` scored trials) | **Verified** | `runs/B/B/olofk__fusesoc-776_interface__z7NfgNs/result.json` (`reward: 1.0`); `runs/B/B/result.json` (mean `0.250`, 1 DNS `RuntimeError`); summarizer: `981,004` input, `901,824` cached, `$0.015170` reference spend (`94.4%` counterfactual savings vs. hydrogen) |
+| **4** | Configuration Best achieved `46.1%` counterfactual reference savings on `pyinfra-1679` with `0` dropped thinking tokens and `0` switches | **Verified** | Final receipt in `runs/Best/Best/pyinfra-dev__pyinfra-1679_interf__SMResGD/agent/routing.jsonl` (`referenceUsd: 0.06947828`, `configurationAUsd: 0.12885878`, savings `$0.05938050`, `turns: 22`, `switches: 0`, `droppedThinkingTokens: 0`) |
+| **5** | The `RoutedPi` plugin loads inside Harbor task containers and writes live JSONL telemetry | **Verified** | `event: "plugin_loaded"` (`copperline-routed-harness-free-tier@1.0.0`) and `event: "receipt"` in `pyinfra`, `ytmusicapi`, and `hermes` traces under `runs/Best/Best/*/agent/routing.jsonl` |
+| **6** | Live Docker smoke test proves a cross-provider step-down (`gemini-3.8-flash` to `nemotron-3.5-lightning-30b-a3b`) | **Verified** | `npm run smoke` (`scripts/smoke-test.mjs`, `scripts/smoke-inside.mjs`) applying `model_applied: true` and recording non-zero NVIDIA tokens at `$0.00` actual spend |
+| **7** | Automated unit tests cover fail-closed policy validation, usage normalization, enforcement, resilience, and Harbor summarization | **Verified** | `npm test` on December 12, 2026: **28 / 28 passing** across `policy/validator.test.mjs`, `plugin/plugin.test.mjs`, and `scripts/summarize-harbor.test.mjs` |
+| **8** | Configuration Best outperforms Configuration B on held-out SWE-rebench pass rate | **Refuted** | Configuration B scored `1 / 5`; Configuration Best scored `0 / 5` because Google's `20 RPD` free-tier limit terminated `gemini-3.8-flash` before mid-session failover to Nemotron could execute |
