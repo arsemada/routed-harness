@@ -3,7 +3,7 @@
 **Policy file:** `policy/routing-policy.json`  
 **Schema:** `policy/routing-policy.schema.json`  
 **Validator:** `policy/validator.mjs` (`npm run validate:policy`)  
-**Policy version:** `1.0.0` (`copperline-routed-harness-default`)
+**Policy version:** `1.0.0` (`copperline-routed-harness-free-tier`)
 
 ---
 
@@ -23,7 +23,7 @@ This document defines the **hard guardrails** for **The Routed Harness**.
 | --- | --- | --- |
 | Default state (`kill_switch.enabled`) | `true` | Routing is enabled by default. |
 | Environment override (`kill_switch.env_var`) | `ROUTED_HARNESS_ENABLED` | Setting `ROUTED_HARNESS_ENABLED=false` (or `0` / `off`) immediately disables routing. |
-| Fallback model (`kill_switch.fallback_model_id`) | `anthropic/claude-opus-4-5` | When routing is off, every call pins to Tier 3 Frontier. |
+| Fallback model (`kill_switch.fallback_model_id`) | `google/gemini-4-hydrogen` | When routing is off, every call pins to Tier 3 Frontier. |
 | Fallback effort (`kill_switch.fallback_effort`) | `high` | Reasoning effort used while pinned to fallback. |
 
 The kill switch is read **live on every routing decision** (never cached for a TTL), guarding against stale kill-switch divergence (`fallback-flag-mismatch`). Malformed environment values fail safe to disabled (pinned fallback).
@@ -32,17 +32,18 @@ The kill switch is read **live on every routing decision** (never cached for a T
 
 ## 2. Allowed Model Pool (≥2 Providers, ≥3× Price Spread)
 
-The pool spans **2 providers** (`anthropic` and `openai`) with a **12.5× input price spread** (`$5.00` vs. `$0.40` per million input tokens), exceeding the required ≥3× spread.
+The pool spans **2 creators** (`google` and `nvidia`) on free-tier routes. List prices are the reference meter; live calls through the free keys bill **$0** actual spend. Input spread is **30.0×** (`$1.50` vs. `$0.05` per million tokens). Output spread is **37.5×** (`$7.50` vs. `$0.20`).
 
 | Tier | Model ID | Provider | Label | Input ($/Mtok) | Output ($/Mtok) | Cache Read | Cache Write | Cache TTL | Expected p95 Latency | Thinking |
 | ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| **3** | `anthropic/claude-opus-4-5` | `anthropic` | Frontier | $5.00 | $25.00 | `0.05×` | `1.25×` | 300s (5m) | 4,500 ms | Yes |
-| **2** | `anthropic/claude-sonnet-4-5` | `anthropic` | Standard | $3.00 | $15.00 | `0.10×` | `1.25×` | 300s (5m) | 2,800 ms | Yes |
-| **1** | `openai/gpt-4.1-mini` | `openai` | Economy | $0.40 | $1.60 | `0.50×` | `1.00×` | 300s (5m) | 1,400 ms | No |
+| **3** | `google/gemini-4-hydrogen` | `google` | Frontier | $1.50 | $7.50 | `0.05×` | `1.25×` | 300s (5m) | 4,500 ms | Yes |
+| **2** | `google/gemini-3.8-flash` | `google` | Standard | $0.75 | $3.75 | `0.10×` | `1.00×` | 300s (5m) | 2,200 ms | Yes |
+| **1** | `nvidia/nemotron-3.5-lightning-30b-a3b` | `nvidia` | Economy | $0.05 | $0.20 | `0.20×` | `1.00×` | 300s (5m) | 1,200 ms | No |
 
-- **Default starting model (`defaults`):** `anthropic/claude-sonnet-4-5` at `medium` effort.
+- **Default starting model (`defaults`):** `google/gemini-3.8-flash` at `medium` effort.
 - **Allowed reasoning efforts (`allowed_efforts`):** `low`, `medium`, `high`.
-- **Cache rates reflect the brief's price structure:** Frontier uses steep cache savings (`0.05×` read, `1.25×` write, 5-minute idle TTL), while Economy uses `0.50×` read and `1.00×` write.
+- **Reference prices:** Gemini 4 Hydrogen and Gemini 3.8 Flash use the Google AI Studio list (`$1.50/$7.50` and `$0.75/$3.75` per million, cache read `0.05×` and `0.10×`). Hydrogen's cache-write premium is `1.25×` (published cache-creation price on that model id). Nemotron 3.5 Lightning uses the NVIDIA model list card mirrored by Fireworks (`$0.05/$0.20`, cache read `0.20×`, no write surcharge). The free `build.nvidia.com` and AI Studio routes do not change these reference rates.
+- **Pinned Configuration A** for end-of-task receipts is `google/gemini-4-hydrogen`: the same token counts priced entirely on the frontier reference card.
 
 ---
 

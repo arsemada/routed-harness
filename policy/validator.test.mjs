@@ -20,11 +20,26 @@ function cloneDefault() {
 test("default policy/routing-policy.json loads and validates cleanly", () => {
   const policy = loadPolicy(DEFAULT_POLICY_PATH);
   assert.equal(policy.policy_version, "1.0.0");
+  assert.equal(policy.policy_name, "copperline-routed-harness-free-tier");
   assert.ok(Object.isFrozen(policy));
   const providers = new Set(policy.models.map((m) => m.provider));
-  assert.ok(providers.size >= 2);
-  const prices = policy.models.map((m) => m.input_per_mtok_usd);
-  assert.ok(Math.max(...prices) / Math.min(...prices) >= 3);
+  assert.deepEqual([...providers].sort(), ["google", "nvidia"]);
+  assert.deepEqual(
+    policy.models.map((m) => m.id).sort(),
+    [
+      "google/gemini-3.8-flash",
+      "google/gemini-4-hydrogen",
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
+    ]
+  );
+  const inputPrices = policy.models.map((m) => m.input_per_mtok_usd);
+  const outputPrices = policy.models.map((m) => m.output_per_mtok_usd);
+  const inputSpread = Math.max(...inputPrices) / Math.min(...inputPrices);
+  const outputSpread = Math.max(...outputPrices) / Math.min(...outputPrices);
+  assert.ok(Math.abs(inputSpread - 30) < 1e-9);
+  assert.ok(Math.abs(outputSpread - 37.5) < 1e-9);
+  assert.equal(policy.kill_switch.fallback_model_id, "google/gemini-4-hydrogen");
+  assert.equal(policy.defaults.model_id, "google/gemini-3.8-flash");
 });
 
 test("fail-closed regression (floor-field-rename): renaming floor -> min_tier throws", () => {
